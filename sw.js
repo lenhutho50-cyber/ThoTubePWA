@@ -1,70 +1,72 @@
-const CACHE_NAME = 'thotube-pwa-v2.0.1';
-const APP_SHELL = [
-  './',
-  './index.html',
-  './styles.css?v=2.0.0',
-  './app.js?v=2.0.0',
-  './manifest.webmanifest',
-  './icons/apple-touch-icon.png',
-  './icons/icon-192.png',
-  './icons/icon-512.png',
-  './icons/thotube-logo.png',
-  './icons/thotube-donate-qr.png'
-];
+const CACHE_PREFIX = 'thotube-pwa-';
+const VERSION = '3.0.0';
+const CACHE_NAME = CACHE_PREFIX + 'v' + VERSION;
+const ROOT = new URL('./', self.registration.scope);
+const SHELL = [
+  'index.html',
+  'styles.css?v=' + VERSION,
+  'app.js?v=' + VERSION,
+  'manifest.webmanifest',
+  'icons/apple-touch-icon.png',
+  'icons/icon-192.png',
+  'icons/icon-512.png',
+  'icons/thotube-logo.png',
+  'icons/thotube-donate-qr.png'
+].map((path) => new URL(path, ROOT).href);
+const INDEX = SHELL[0];
 
 self.addEventListener('install', (event) => {
-  event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(APP_SHELL))
-  );
+  event.waitUntil((async () => {
+    const index = await fetch(INDEX, { cache: 'reload' });
+    if (!index.ok || !(await index.clone().text()).includes('app.js?v=' + VERSION)) {
+      throw new Error('Incomplete Tho Tube release');
+    }
+    const cache = await caches.open(CACHE_NAME);
+    await cache.addAll(SHELL.slice(1).map((url) => new Request(url, { cache: 'reload' })));
+    await cache.put(INDEX, index);
+  })());
 });
 
 self.addEventListener('message', (event) => {
-  if (event.data && event.data.type === 'SKIP_WAITING') {
-    self.skipWaiting();
+  if (event.data?.type === 'SKIP_WAITING'
+      && event.source?.type === 'window'
+      && event.source.url.startsWith(ROOT.href)) {
+    event.waitUntil(self.skipWaiting());
   }
 });
 
 self.addEventListener('activate', (event) => {
-  event.waitUntil(
-    caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k))))
-      .then(() => self.clients.claim())
-  );
+  event.waitUntil((async () => {
+    const releases = (await caches.keys()).filter((key) => key.startsWith(CACHE_PREFIX));
+    // Retain the immediately preceding shell for open documents during a manual update.
+    const previous = releases.filter((key) => key !== CACHE_NAME).at(-1);
+    await Promise.all(releases.filter((key) => key !== CACHE_NAME && key !== previous).map((key) => caches.delete(key)));
+    await self.clients.claim();
+  })());
 });
 
 self.addEventListener('fetch', (event) => {
   const req = event.request;
-  if (req.method !== 'GET') return;
+  if (req.method !== 'GET' || !req.url.startsWith(ROOT.href)) return;
   const url = new URL(req.url);
-  if (url.origin !== self.location.origin) return;
+  const relative = url.pathname.slice(ROOT.pathname.length);
+  const navigation = req.mode === 'navigate' && ['', 'index.html'].includes(relative);
+  const asset = SHELL.includes(url.href);
+  const versionedAsset = /^(app\.js|styles\.css)$/.test(relative);
+  if (!navigation && !asset && !versionedAsset) return;
 
-  if (req.mode === 'navigate') {
-    event.respondWith(
-      fetch(req)
-        .then((res) => {
-          if (res && res.status === 200) {
-            const copy = res.clone();
-            caches.open(CACHE_NAME).then((c) => c.put(req, copy));
-          }
-          return res;
-        })
-        .catch(() => caches.match('./index.html'))
-    );
-    return;
-  }
-
-  event.respondWith(
-    caches.match(req).then((cached) => {
-      const fetchPromise = fetch(req)
-        .then((res) => {
-          if (res && res.status === 200) {
-            const copy = res.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(req, copy));
-          }
-          return res;
-        })
-        .catch(() => cached);
-      return cached || fetchPromise;
-    })
-  );
+  event.respondWith((async () => {
+    const cache = await caches.open(CACHE_NAME);
+    const current = await cache.match(navigation ? INDEX : req);
+    if (current) return current;
+    if (versionedAsset) {
+      for (const name of (await caches.keys()).filter((key) => key.startsWith(CACHE_PREFIX))) {
+        const archived = await (await caches.open(name)).match(req);
+        if (archived) return archived;
+      }
+    }
+    try { return await fetch(req); } catch (_) {
+      return new Response(null, { status: 503 });
+    }
+  })());
 });

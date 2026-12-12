@@ -3,6 +3,9 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://www.youtube.com https://s.ytimg.com 'sha256-/g00D6OClmG4iSuOV0XzicB0ISjAqoY/DtyY+Hpn1k4='; style-src 'self' 'unsafe-inline'; img-src 'self' https://i.ytimg.com data:; connect-src 'self' https:; frame-src https://www.youtube.com; media-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'" />
+  <meta name="referrer" content="strict-origin-when-cross-origin" />
+  <meta name="description" content="Tho Tube giúp tìm video, nghe nhạc và luyện karaoke trên iPhone." />
   <meta name="theme-color" content="#0f0f0f" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
@@ -11,7 +14,8 @@
   <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon.png" />
   <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
-  <link rel="stylesheet" href="./styles.css?v=2.0.0" />
+  <script>try{const t=localStorage.getItem('thotube_theme');if(t==='light'||t==='dark')document.documentElement.dataset.theme=t}catch{}</script>
+  <link rel="stylesheet" href="./styles.css?v=3.0.0" />
 </head>
 <body>
   <div id="app" class="app-shell">
@@ -66,7 +70,7 @@
     </header>
 
     <!-- Category Chips (Home view) -->
-    <div id="chipsBar" class="chips-bar" role="tablist" aria-label="Danh mục">
+    <div id="chipsBar" class="chips-bar" role="group" aria-label="Danh mục">
       <button class="chip active" data-cat="home" type="button">Tất cả</button>
       <button class="chip" data-cat="music" type="button">Âm nhạc</button>
       <button class="chip" data-cat="live" type="button">● Trực tiếp</button>
@@ -81,21 +85,23 @@
       <section id="watchSection" class="watch-section hidden">
         <div class="player-sticky-wrap">
           <div id="playerStage" class="player-stage" data-aspect="16:9">
-            <div id="ytPlayerMount" class="player-layer"></div>
-            <video id="nativeVideoPlayer" class="player-layer hidden" playsinline webkit-playsinline controls></video>
+            <div id="ytPlayerMount" class="player-layer hidden"></div>
+            <video id="nativeVideoPlayer" class="player-layer hidden" playsinline webkit-playsinline preload="metadata" controls></video>
 
-            <!-- Buffering & Error Overlays -->
-            <div id="playerBuffering" class="player-overlay hidden" aria-live="polite">
-              <div class="spinner"></div>
-              <span>Đang tải luồng phát...</span>
-            </div>
-            <div id="playerErrorOverlay" class="player-overlay error hidden" role="alert">
-              <p id="playerErrorMsg">Không thể phát video này.</p>
-              <div class="player-error-actions">
-                <button id="retryPlayerBtn" class="btn-primary-sm" type="button">Thử lại</button>
-                <a id="openYtFallbackLink" href="#" target="_blank" rel="noopener" class="btn-glass-sm">Mở trên YouTube</a>
-              </div>
-            </div>
+          </div>
+          <button id="exitFullscreenBtn" class="fullscreen-exit hidden" type="button" aria-label="Thoát toàn màn hình">✕</button>
+        </div>
+
+        <!-- Playback status -->
+        <div id="playerBuffering" class="player-overlay hidden" aria-live="polite">
+          <div class="spinner"></div>
+          <span>Đang tải luồng phát...</span>
+        </div>
+        <div id="playerErrorOverlay" class="player-overlay error hidden" role="alert">
+          <p id="playerErrorMsg">Không thể phát video này.</p>
+          <div class="player-error-actions">
+            <button id="retryPlayerBtn" class="btn-primary-sm" type="button">Thử lại</button>
+            <a id="openYtFallbackLink" href="#" target="_blank" rel="noopener" class="btn-glass-sm">Mở trên YouTube</a>
           </div>
         </div>
 
@@ -114,8 +120,9 @@
               <span class="live-dot"></span>
               <span id="watchLiveChatLabel">Thanh chat trực tiếp</span>
             </button>
-            <button id="watchFullscreenBtn" class="action-pill" type="button">⛶ Toàn màn hình</button>
+            <button id="watchFullscreenBtn" class="action-pill" type="button" aria-pressed="false">⛶ Toàn màn hình</button>
             <button id="watchRotateBtn" class="action-pill" type="button">↻ Xoay ngang</button>
+            <button id="playLocalBtn" class="action-pill hidden" type="button">▶ Phát tệp</button>
             <button id="watchPipBtn" class="action-pill hidden" type="button">⧉ PiP</button>
             <button id="watchSavePlaylistBtn" class="action-pill" type="button">+ Lưu bài</button>
             <button id="watchLyricsBtn" class="action-pill" type="button">Lời bài hát</button>
@@ -146,8 +153,8 @@
       </section>
 
       <!-- Feed Section -->
-      <section id="feedSection" class="feed-section">
-        <div id="feedStatus" class="feed-status hidden"></div>
+      <section id="feedSection" class="feed-section" aria-label="Danh sách video">
+        <div id="feedStatus" class="feed-status hidden" role="status"></div>
         <div id="videoGrid" class="video-grid"></div>
         <div id="feedLoadMoreWrap" class="feed-load-more hidden">
           <button id="loadMoreBtn" class="btn-glass-sm" type="button">Tải thêm video</button>
@@ -172,13 +179,13 @@
 
     <!-- Mini Player Bar (when watch is minimized) -->
     <div id="miniPlayerBar" class="mini-player-bar hidden" role="region" aria-label="Trình phát thu nhỏ">
-      <div id="miniPlayerInfo" class="mini-player-info">
+      <button id="miniPlayerInfo" class="mini-player-info" type="button" aria-label="Mở trình phát">
         <img id="miniPlayerThumb" src="./icons/icon-192.png" alt="" />
         <div class="mini-player-text">
           <strong id="miniPlayerTitle">Đang phát</strong>
           <span id="miniPlayerSub">Tho Tube</span>
         </div>
-      </div>
+      </button>
       <div class="mini-player-actions">
         <button id="miniPlayPauseBtn" class="mini-btn" type="button" aria-label="Phát hoặc tạm dừng">⏯</button>
         <button id="miniCloseBtn" class="mini-btn" type="button" aria-label="Đóng trình phát">✕</button>
@@ -287,7 +294,7 @@
 
         <div class="sheet-footer">
           <button id="openDonateFromSheet" class="sheet-footer-btn" type="button">ỦNG HỘ TÁC GIẢ</button>
-          <button id="openSettingsFromSheet" class="sheet-footer-btn" type="button">Cài đặt · v2.0.0</button>
+          <button id="openSettingsFromSheet" class="sheet-footer-btn" type="button">Cài đặt · v3.0.0</button>
         </div>
       </div>
     </div>
@@ -352,6 +359,6 @@
     <div id="toast" class="toast hidden"></div>
   </div>
 
-  <script src="./app.js?v=2.0.0"></script>
+  <script defer src="./app.js?v=3.0.0"></script>
 </body>
 </html>

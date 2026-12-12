@@ -19,3 +19,12 @@ Phiên bản **PWA (Progressive Web App)** của **Tho Tube**:
    - Bấm mở link bằng **Safari**.
    - Bấm nút **Chia sẻ** (hình ô vuông mũi tên lên) → chọn **Thêm vào Màn hình chính (Add to Home Screen)** → bấm **Thêm**.
    - Mở icon **Tho Tube** trên màn hình chính để dùng trọn đời!
+
+
+## Cloudflare Worker (tùy chọn)
+
+Worker chỉ phục vụ metadata cho tìm kiếm, danh mục và thông tin bài. Ở production, mặc định Worker chấp nhận origin `https://lenhutho50-cyber.github.io`. Nếu dùng origin khác, cấu hình `CLIENT_ORIGINS` bằng danh sách origin phân tách bằng dấu phẩy. Có thể đặt `INVIDIOUS_ORIGINS` bằng danh sách URL gốc HTTPS do quản trị viên tin cậy. Dán URL gốc của Worker vào Cài đặt trong app.
+
+## Kiểm thử V3
+
+Sau khi có Node.js và Playwright cục bộ, chạy `npx playwright install chromium webkit`, `node tests/smoke.cjs` và `node --test tests/worker.test.cjs`. Xem [PROGRESS.md](PROGRESS.md) để biết kết quả, mốc hiệu năng và phạm vi kiểm thử trên thiết bị.
