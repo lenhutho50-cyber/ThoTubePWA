@@ -1,0 +1,306 @@
+<!doctype html>
+<html lang="vi" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#0f0f0f" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Tho Tube" />
+  <title>Tho Tube</title>
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon.png" />
+  <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- iOS Safari Install Prompt Banner (hidden in standalone mode) -->
+    <div id="iosInstallBanner" class="install-banner hidden" role="region" aria-label="Cài đặt lên màn hình chính">
+      <div class="install-banner-text">
+        <strong>Cài Tho Tube lên iPhone</strong>
+        <span>Bấm nút <b>Chia sẻ</b> (□↑) → <b>Thêm vào Màn hình chính</b> để dùng toàn màn hình vĩnh viễn.</span>
+      </div>
+      <button id="dismissInstallBanner" class="icon-btn-sm" type="button" aria-label="Đóng hướng dẫn">✕</button>
+    </div>
+
+    <!-- Top Header -->
+    <header id="topBar" class="top-bar">
+      <button id="brandHomeBtn" class="brand-btn" type="button" aria-label="Trang chủ Tho Tube">
+        <img src="./icons/thotube-logo.png" alt="Tho Tube" class="brand-logo" />
+      </button>
+
+      <div id="searchBarWrap" class="search-wrap hidden">
+        <input id="searchInput" type="search" placeholder="Tìm bài hát, video hoặc dán link YouTube..." enterkeyhint="search" autocomplete="off" />
+        <button id="clearSearchBtn" class="search-action-btn" type="button" aria-label="Xóa">✕</button>
+      </div>
+
+      <div class="top-actions">
+        <button id="toggleSearchBtn" class="icon-btn" type="button" aria-label="Tìm kiếm">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="11" cy="11" r="7"></circle>
+            <path d="M20 20l-3.5-3.5"></path>
+          </svg>
+        </button>
+        <button id="toggleThemeHeaderBtn" class="icon-btn" type="button" aria-label="Đổi giao diện Sáng Tối">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="12" cy="12" r="4"></circle>
+            <path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32l1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32l1.41-1.41"></path>
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Category Chips (Home view) -->
+    <div id="chipsBar" class="chips-bar" role="tablist" aria-label="Danh mục">
+      <button class="chip active" data-cat="home" type="button">Tất cả</button>
+      <button class="chip" data-cat="music" type="button">Âm nhạc</button>
+      <button class="chip" data-cat="live" type="button">● Trực tiếp</button>
+      <button class="chip" data-cat="karaoke" type="button">Karaoke</button>
+      <button class="chip" data-cat="nhactre" type="button">Nhạc trẻ</button>
+      <button class="chip" data-cat="bolero" type="button">Bolero</button>
+    </div>
+
+    <!-- Main Scroll Content -->
+    <main id="mainContent" class="main-content">
+      <!-- Watch Player View -->
+      <section id="watchSection" class="watch-section hidden">
+        <div class="player-sticky-wrap">
+          <div id="playerStage" class="player-stage">
+            <div id="ytPlayerMount" class="player-layer"></div>
+            <video id="nativeVideoPlayer" class="player-layer hidden" playsinline webkit-playsinline controls></video>
+          </div>
+        </div>
+
+        <div class="watch-meta">
+          <div class="watch-title-row">
+            <h1 id="watchTitle" class="watch-title">Đang phát...</h1>
+            <button id="closeWatchBtn" class="pill-btn-sm" type="button">Thu gọn</button>
+          </div>
+          <div id="watchSubline" class="watch-subline">Tho Tube</div>
+
+          <div class="watch-quick-actions">
+            <button id="watchLiveChatBtn" class="live-chat-trigger" type="button">
+              <span class="live-dot"></span>
+              <span id="watchLiveChatLabel">Thanh chat trực tiếp</span>
+            </button>
+            <button id="watchSavePlaylistBtn" class="action-pill" type="button">+ Lưu bài</button>
+            <button id="watchLyricsBtn" class="action-pill" type="button">Lời bài hát</button>
+            <button id="watchDualBtn" class="action-pill" type="button">2 màn hình</button>
+          </div>
+        </div>
+
+        <!-- Live Chat Panel -->
+        <div id="liveChatPanel" class="live-chat-panel hidden">
+          <div class="live-chat-header">
+            <div class="live-chat-header-left">
+              <span class="live-dot"></span>
+              <span>Trò chuyện trực tiếp</span>
+            </div>
+            <div class="live-chat-header-actions">
+              <button id="reloadLiveChatBtn" class="chat-hdr-btn" type="button" title="Tải lại">↻</button>
+              <button id="collapseLiveChatBtn" class="chat-hdr-btn" type="button" title="Thu gọn">⌄</button>
+            </div>
+          </div>
+          <div id="liveChatBody" class="live-chat-body">
+            <iframe id="liveChatFrame" title="Trò chuyện trực tiếp" referrerpolicy="strict-origin-when-cross-origin"></iframe>
+            <div id="liveChatFallbackNote" class="live-chat-note hidden">
+              <p>Chat trực tiếp nhúng yêu cầu mở Tho Tube qua tên miền HTTPS (ví dụ GitHub Pages).</p>
+              <a id="openLiveChatExternal" href="#" target="_blank" rel="noopener" class="btn-primary-sm">Mở khung chat YouTube</a>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Feed Section -->
+      <section id="feedSection" class="feed-section">
+        <div id="feedStatus" class="feed-status hidden"></div>
+        <div id="videoGrid" class="video-grid"></div>
+      </section>
+
+      <!-- Dual Screen Bottom Selector Pane -->
+      <section id="dualPane" class="dual-pane hidden">
+        <div class="dual-pane-header">
+          <span>Màn hình phụ (Chọn bài phát tiếp)</span>
+          <div class="dual-pane-actions">
+            <button id="closeDualPaneBtn" class="pill-btn-sm danger" type="button">Đóng</button>
+          </div>
+        </div>
+        <div class="dual-search-row">
+          <input id="dualSearchInput" type="search" placeholder="Tìm bài hát ở màn hình phụ..." />
+          <button id="dualSearchBtn" class="btn-primary-sm" type="button">Tìm</button>
+        </div>
+        <div id="dualResults" class="dual-results"></div>
+      </section>
+    </main>
+
+    <!-- Bottom Collapsed Live Chat Bar (when user collapses chat during watch) -->
+    <button id="collapsedLiveChatBar" class="collapsed-chat-bar hidden" type="button">
+      <span class="live-chat-header-left"><span class="live-dot"></span><span>Thanh chat trực tiếp</span></span>
+      <span class="expand-label">Mở rộng ⌃</span>
+    </button>
+
+    <!-- Floating ThoTube Logo Button -->
+    <button id="floatingMenuBtn" class="floating-menu-btn" type="button" aria-label="Mở chức năng Tho Tube">
+      <img src="./icons/thotube-logo.png" alt="Tho Tube Menu" />
+    </button>
+
+    <!-- Bottom Navigation Bar -->
+    <nav id="bottomNav" class="bottom-nav" aria-label="Điều hướng chính">
+      <button class="nav-item active" data-tab="home" type="button">
+        <svg viewBox="0 0 24 24" width="21" height="21" fill="currentColor"><path d="M12 3l9 7.5V21h-6v-6H9v6H3V10.5L12 3z"/></svg>
+        <span>Trang chủ</span>
+      </button>
+      <button class="nav-item" data-tab="live" type="button">
+        <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="2.5" fill="currentColor"/><path d="M16.24 7.76a6 6 0 0 1 0 8.49m-8.48-.01a6 6 0 0 1 0-8.49m11.31-2.82a10 10 0 0 1 0 14.14m-14.14 0a10 10 0 0 1 0-14.14"/></svg>
+        <span>Trực tiếp</span>
+      </button>
+      <button class="nav-item" data-tab="playlist" type="button">
+        <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h13M3 12h13M3 18h9M18 13v6l4-3-4-3z"/></svg>
+        <span>Danh sách</span>
+      </button>
+      <button class="nav-item" data-tab="donate" type="button">
+        <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 21s-7-4.35-9.5-8.5C.5 9.1 2.4 5 6.3 5c2.2 0 4 1.2 4.9 2.7C12.1 6.2 13.9 5 16.1 5c3.9 0 5.8 4.1 3.8 7.5C19 16.65 12 21 12 21z"/></svg>
+        <span>Ủng hộ</span>
+      </button>
+    </nav>
+
+    <!-- 13-Function Glassmorphism Sheet (Matches KaraTool & Android ThoTube) -->
+    <div id="functionsModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+      <div class="glass-panel functions-sheet">
+        <div class="sheet-header">
+          <div class="sheet-title-wrap">
+            <button id="modalQuickSearchBtn" class="glass-icon-btn" type="button" aria-label="Tìm kiếm">🔍</button>
+            <h2>Chức năng</h2>
+          </div>
+          <div class="sheet-header-right">
+            <button id="toggleBgInfoBtn" class="glass-icon-btn" type="button" title="Phát nền">🔔</button>
+            <button id="closeFunctionsBtn" class="glass-icon-btn" type="button" aria-label="Đóng">✕</button>
+          </div>
+        </div>
+
+        <div class="functions-grid">
+          <button class="fn-tile" data-fn="pitch" type="button">
+            <span class="fn-ico">🎵</span>
+            <span class="fn-lbl">Đổi tone bài hát</span>
+          </button>
+          <button class="fn-tile" data-fn="speed" type="button">
+            <span class="fn-ico">⏱️</span>
+            <span class="fn-lbl">Tốc độ</span>
+          </button>
+          <button class="fn-tile" data-fn="eq" type="button">
+            <span class="fn-ico">🎚️</span>
+            <span class="fn-lbl">EQ</span>
+          </button>
+          <button class="fn-tile" data-fn="lyrics" type="button">
+            <span class="fn-ico">📄</span>
+            <span class="fn-lbl">Lời bài hát</span>
+          </button>
+          <button class="fn-tile" data-fn="livechat" type="button">
+            <span class="fn-ico">💬</span>
+            <span class="fn-lbl">Chat trực tiếp</span>
+          </button>
+          <button class="fn-tile highlight" id="tileTheme" data-fn="theme" type="button">
+            <span class="fn-ico">☀️</span>
+            <span class="fn-lbl">Sáng tối</span>
+          </button>
+          <button class="fn-tile" data-fn="dubbing" type="button">
+            <span class="fn-ico">🔊</span>
+            <span class="fn-lbl">Lồng tiếng</span>
+          </button>
+          <button class="fn-tile" data-fn="playlist" type="button">
+            <span class="fn-ico">≣</span>
+            <span class="fn-lbl">Danh sách phát</span>
+          </button>
+          <button class="fn-tile" id="tileVocal" data-fn="vocal" type="button">
+            <span class="fn-ico">🎙️</span>
+            <span class="fn-lbl">Tắt giọng hát</span>
+          </button>
+          <button class="fn-tile" data-fn="localfile" type="button">
+            <span class="fn-ico">📂</span>
+            <span class="fn-lbl">Nhạc Tệp iPhone</span>
+          </button>
+          <button class="fn-tile" id="tileSleep" data-fn="sleep" type="button">
+            <span class="fn-ico">⏲️</span>
+            <span class="fn-lbl">Hẹn giờ tắt video</span>
+          </button>
+          <button class="fn-tile" id="tileDual" data-fn="dual" type="button">
+            <span class="fn-ico">🪟</span>
+            <span class="fn-lbl">Hai màn hình</span>
+          </button>
+          <button class="fn-tile" data-fn="lock" type="button">
+            <span class="fn-ico">🔒</span>
+            <span class="fn-lbl">Khóa trẻ em</span>
+          </button>
+        </div>
+
+        <div class="sheet-footer">
+          <button id="openDonateFromSheet" class="sheet-footer-btn" type="button">ỦNG HỘ TÁC GIẢ</button>
+          <button id="openSettingsFromSheet" class="sheet-footer-btn" type="button">Cài đặt &amp; Hướng dẫn</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Donate Modal (Matches Image 2 & Image 3 VietQR) -->
+    <div id="donateModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+      <div class="glass-panel donate-sheet">
+        <div class="sheet-header">
+          <h2>Ủng hộ tác giả</h2>
+          <button id="closeDonateBtn" class="glass-icon-btn" type="button">✕</button>
+        </div>
+        <p class="donate-sub">Cảm ơn bạn đã đồng hành! Ủng hộ hoàn toàn tự nguyện.</p>
+        <div class="qr-card">
+          <img src="./icons/thotube-donate-qr.png" alt="VietQR LE NHU THO Timo Bank" />
+        </div>
+        <div class="bank-card">
+          <div class="bank-title">Timo Digital Bank by BVBank · LE NHU THO</div>
+          <div class="bank-row">
+            <div>
+              <div class="bank-k">Số tài khoản</div>
+              <div class="bank-v">0329280879</div>
+            </div>
+            <button class="copy-pill" data-copy="0329280879" type="button">Sao chép</button>
+          </div>
+          <div class="bank-row">
+            <div>
+              <div class="bank-k">Nội dung</div>
+              <div class="bank-v">UNG HO THO TUBE</div>
+            </div>
+            <button class="copy-pill" data-copy="UNG HO THO TUBE" type="button">Sao chép</button>
+          </div>
+        </div>
+        <div class="donate-actions">
+          <a href="./icons/thotube-donate-qr.png" download="VietQR-ThoTube-0329280879.png" class="sheet-footer-btn">Lưu mã QR</a>
+          <button id="closeDonateBtn2" class="sheet-footer-btn" type="button">Đóng</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Reusable Sub-Modal -->
+    <div id="subModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+      <div class="glass-panel sub-sheet">
+        <div class="sheet-header">
+          <h2 id="subModalTitle">Tùy chỉnh</h2>
+          <button id="closeSubModalBtn" class="glass-icon-btn" type="button">✕</button>
+        </div>
+        <div id="subModalBody" class="sub-modal-body"></div>
+      </div>
+    </div>
+
+    <!-- Child Lock Overlay -->
+    <div id="childLockOverlay" class="child-lock-overlay hidden">
+      <button id="unlockHoldBtn" class="unlock-pill" type="button">
+        <span>🔒 Giữ 1.5s để mở khóa</span>
+      </button>
+    </div>
+
+    <!-- Hidden File Input for Local Karaoke Files -->
+    <input id="localAudioInput" type="file" accept="audio/*,video/*" class="hidden" />
+
+    <!-- Toast Notification -->
+    <div id="toast" class="toast hidden"></div>
+  </div>
+
+  <script src="./app.js"></script>
+</body>
+</html>
