@@ -1,0 +1,8 @@
+name = "thotube-admin"
+main = "admin-worker.mjs"
+compatibility_date = "2026-12-12"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "thotube-activation-v1"
+database_id = "66f66892-d5cf-41b0-9e32-6754b25d0b85"

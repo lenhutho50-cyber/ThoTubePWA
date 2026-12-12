@@ -1,0 +1,119 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
+import { test } from 'node:test';
+import worker from '../activation/worker.mjs';
+import adminWorker from '../activation/admin-worker.mjs';
+import { makeActivationCode, normalizeActivationCode } from '../activation/code-format.mjs';
+import { hash } from '../activation/http.mjs';
+
+function d1() {
+  const database = new DatabaseSync(':memory:');
+  for (const file of ['schema.sql', 'admin-schema.sql']) {
+    database.exec(readFileSync(new URL('../activation/' + file, import.meta.url), 'utf8'));
+  }
+  return {
+    prepare(sql) {
+      const statement = database.prepare(sql);
+      const prepare = (...params) => ({
+        bind: prepare,
+        first: async () => statement.get(...params) ?? null,
+        all: async () => ({ results: statement.all(...params) }),
+        run: async () => ({ meta: { changes: Number(statement.run(...params).changes) } }),
+        execute: () => sql.includes('RETURNING')
+          ? { results: statement.all(...params) }
+          : { meta: { changes: Number(statement.run(...params).changes) } }
+      });
+      return prepare();
+    },
+    async batch(entries) {
+      database.exec('BEGIN');
+      try {
+        const result = entries.map((entry) => entry.execute());
+        database.exec('COMMIT');
+        return result;
+      } catch (error) {
+        database.exec('ROLLBACK');
+        throw error;
+      }
+    },
+    close: () => database.close()
+  };
+}
+
+test('admin authentication, one-time replacement, revocation and logout', async () => {
+  const DB = d1();
+  try {
+    const origin = 'https://thotube.example';
+    const password = crypto.randomUUID();
+    const code = makeActivationCode();
+    const codeHash = await hash(normalizeActivationCode(code));
+    await DB.prepare('INSERT INTO activation_codes (slot,code_hash) VALUES (?,?)').bind(1, codeHash).run();
+    const env = { DB, ADMIN_KEY_HASH: await hash(password), ASSETS: { fetch: async () => new Response('App content') } };
+
+    function route(path, { cookie, form, from } = {}) {
+      const admin = path.startsWith('/admin');
+      const host = admin ? 'https://admin.thotube.example' : origin;
+      const headers = new Headers(cookie ? { Cookie: cookie } : {});
+      if (form) headers.set('Origin', from || host);
+      return (admin ? adminWorker : worker).fetch(new Request(host + path, {
+        headers,
+        ...(form ? { method: 'POST', body: new URLSearchParams(form) } : {})
+      }), env);
+    }
+
+    const cookie = (response) => response.headers.get('set-cookie').split(';')[0];
+    let response = await route('/admin');
+    assert.match(await response.text(), /Khóa quản trị/);
+    assert.equal((await route('/admin/change?slot=1&action=reset')).status, 401);
+    assert.equal((await route('/admin/login', { form: {key: 'wrong'} })).status, 401);
+    assert.equal((await route('/admin/login', { form: {key: password}, from: 'https://unrelated.example' })).status, 403);
+
+    response = await route('/admin/login', { form: {key: password} });
+    assert.equal(response.status, 303);
+    assert.match(response.headers.get('set-cookie'), /HttpOnly; Secure/);
+    const admin = cookie(response);
+    assert.equal((await route('/session', {cookie: admin})).status, 401);
+
+    const activated = await route('/activate', {form: {code}});
+    assert.equal(activated.status, 303);
+    const device = cookie(activated);
+    assert.equal((await route('/session', {cookie: device})).status, 204);
+    assert.equal((await route('/admin/change?slot=1&action=reset', {cookie: device})).status, 401);
+
+    response = await route('/admin', {cookie: admin});
+    assert.equal(response.status, 200);
+    assert.match(response.headers.get('cache-control'), /no-store/);
+    const listing = await response.text();
+    assert.match(listing, /1 đã dùng/);
+    assert.ok(!listing.includes(codeHash));
+    assert.ok(!listing.includes(code));
+
+    const formFor = async (action) => {
+      const confirm = await route('/admin/change?slot=1&action=' + action, {cookie: admin});
+      assert.equal(confirm.status, 200);
+      return {slot: '1', action, snapshot: (await confirm.text()).match(/name="snapshot" value="([a-f0-9]{64})"/)[1]};
+    };
+    const reset = await formFor('reset');
+    assert.equal((await route('/admin/change', {cookie: admin, form: reset, from: 'https://unrelated.example'})).status, 403);
+    const resetResponses = await Promise.all([route('/admin/change', {cookie: admin, form: reset}),
+      route('/admin/change', {cookie: admin, form: reset})]);
+    assert.deepEqual(resetResponses.map((item) => item.status).sort(), [200, 409]);
+    const newCode = (await resetResponses.find((item) => item.status === 200).text()).match(/id="replacement" readonly value="([^"]+)"/)[1];
+    assert.notEqual(newCode, code);
+    assert.equal((await route('/session', {cookie: device})).status, 401);
+    assert.equal((await route('/activate', {form: {code}})).status, 400);
+    const nextDevice = cookie(await route('/activate', {form: {code: newCode}}));
+    assert.equal((await route('/session', {cookie: nextDevice})).status, 204);
+
+    response = await route('/admin/change', {cookie: admin, form: await formFor('revoke')});
+    assert.equal(response.status, 200);
+    assert.match(await response.text(), /Đã thu hồi ô 01/);
+    assert.equal((await route('/session', {cookie: nextDevice})).status, 401);
+    assert.equal((await route('/activate', {form: {code: newCode}})).status, 400);
+    assert.equal((await route('/admin/logout', {cookie: admin, form: {}})).status, 303);
+    assert.equal((await route('/admin/change?slot=1&action=reset', {cookie: admin})).status, 401);
+  } finally {
+    DB.close();
+  }
+});
