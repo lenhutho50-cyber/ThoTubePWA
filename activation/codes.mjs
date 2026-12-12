@@ -1,14 +1,12 @@
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash } from 'node:crypto';
+import { makeActivationCode, normalizeActivationCode } from './code-format.mjs';
 import { writeFile, stat } from 'node:fs/promises';
 import { dirname, isAbsolute, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const repository = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
-const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-const freshCode = () => 'THO-' + Array.from(randomBytes(24), (byte) => alphabet[byte & 31])
-  .join('').match(/.{4}/g).join('-');
-const digest = (code) => createHash('sha256').update(code.replaceAll('-', '')).digest('hex');
+const digest = (code) => createHash('sha256').update(normalizeActivationCode(code)).digest('hex');
 const [action, first, second, third] = process.argv.slice(2);
 const file = (p) => {
   if (!p) throw new Error('Missing output file');
@@ -41,7 +39,7 @@ function slotNumber(raw) {
 }
 
 if (action === 'generate') {
-  const codes = Array.from({ length: 20 }, (_, index) => ({ slot: index + 1, code: freshCode() }));
+  const codes = Array.from({ length: 20 }, (_, index) => ({ slot: index + 1, code: makeActivationCode() }));
   const rows = codes.map(({ slot, code }) => '(' + slot + ", '" + digest(code) + "')");
   const sql = 'INSERT INTO activation_codes (slot, code_hash) VALUES\n' + rows.join(',\n') + ';\n';
   const list = 'THO TUBE — 20 MÃ KÍCH HOẠT RIÊNG\n' +
@@ -54,7 +52,7 @@ if (action === 'generate') {
   await checkedWriteMany([[file(second), 'UPDATE activation_codes SET revoked = 1, session_hash = NULL, activated_at = NULL WHERE slot = ' + slot + ';\n']]);
 } else if (action === 'reset') {
   const slot = slotNumber(first);
-  const code = freshCode();
+  const code = makeActivationCode();
   const sql = "UPDATE activation_codes SET code_hash = '" + digest(code) +
     "', revoked = 0, session_hash = NULL, activated_at = NULL WHERE slot = " + slot + ';\n';
   await checkedWriteMany([[file(second), 'Mã mới cho ô ' + slot + ' — ' + code + '\n'], [file(third), sql]]);

@@ -2,6 +2,19 @@
 
 Cloudflare Worker kiểm tra cookie phiên trước khi cung cấp nội dung ứng dụng. D1 lưu mã và mã thông báo phiên dưới dạng SHA-256. Một mã chỉ cấp một phiên kích hoạt. Quyền dựa vào cookie của phiên PWA/trình duyệt. Safari không cung cấp mã nhận diện phần cứng cho PWA. Nếu người dùng xóa dữ liệu hoặc đổi máy, đặt lại ô của họ rồi gửi mã thay thế. App yêu cầu kết nối mạng để xác minh phiên.
 
+## Dùng trang quản lý trên điện thoại
+
+Mở [Quản lý mã Tho Tube](https://thotube-admin.lenhutho50.workers.dev/admin) và nhập khóa quản trị được cấp riêng. Danh sách 20 ô hiển thị **Chưa dùng**, **Đã dùng** hoặc **Đã thu hồi**. Chọn **Thu hồi** hoặc **Đặt lại** rồi xác nhận. Mã thay thế được hiển thị một lần, có nút sao chép. Phiên quản trị tự hết hạn sau 12 giờ.
+
+Trang quản trị dùng Worker riêng cùng một cơ sở dữ liệu D1. Cookie quản trị chỉ gửi về tên miền quản trị. Khóa quản trị được giao riêng và chỉ bản băm nằm trong secret của Worker này. Không dùng 20 mã kích hoạt để đăng nhập quản trị.
+
+## Vận hành Worker quản trị
+
+    npx wrangler d1 execute thotube-activation-v1 --remote --config activation/wrangler-admin.toml --file activation/admin-schema.sql
+    npx wrangler deploy --config activation/wrangler-admin.toml
+
+Secret `ADMIN_KEY_HASH` chứa SHA-256 dạng hex của khóa quản trị ngẫu nhiên, entropy tối thiểu 256 bit. Đổi secret này làm các cookie quản trị cũ hết hiệu lực. Không đưa khóa hoặc bản băm vào Git. Có thể kiểm tra hồi quy bằng `node --test tests/activation-admin.test.mjs` với Node.js hỗ trợ SQLite.
+
 ## Xem trạng thái 20 ô
 
 Từ thư mục repo, chạy Wrangler đã đăng nhập:

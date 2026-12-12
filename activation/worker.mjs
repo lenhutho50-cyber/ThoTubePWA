@@ -1,3 +1,6 @@
+import { normalizeActivationCode } from './code-format.mjs';
+import { reply, redirect, hex, hash, readForm, rateLimited, cookieValue, sameOrigin } from './http.mjs';
+
 const COOKIE = '__Host-thotube_session';
 const PUBLIC_FILES = new Set([
   '/manifest.webmanifest', '/sw.js', '/icons/apple-touch-icon.png',
@@ -9,25 +12,6 @@ const messages = {
   rate: 'Bạn đã thử quá nhiều lần. Vui lòng đợi một phút rồi thử lại.',
   unavailable: 'Máy chủ đang bận. Vui lòng thử lại sau.'
 };
-
-function reply(body, { status = 200, headers = {} } = {}) {
-  return new Response(body, {
-    status,
-    headers: {
-      'Cache-Control': 'private, no-store',
-      'X-Content-Type-Options': 'nosniff',
-      'Referrer-Policy': 'strict-origin-when-cross-origin',
-      ...headers
-    }
-  });
-}
-
-function redirect(location, cookie) {
-  return reply(null, {
-    status: 303,
-    headers: cookie ? { Location: location, 'Set-Cookie': cookie } : { Location: location }
-  });
-}
 
 function activationPage(message, status = 200) {
   const notice = message ? '<p role="alert" class="message">' + message + '</p>' : '';
@@ -61,66 +45,23 @@ function activationPage(message, status = 200) {
   });
 }
 
-function hex(bytes) {
-  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
-}
-
-async function hash(value) {
-  return hex(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value))));
-}
-
 async function authorized(request, db) {
-  const raw = request.headers.get('Cookie')?.split(';').map((part) => part.trim())
-    .find((part) => part.startsWith(COOKIE + '='))?.slice(COOKIE.length + 1);
+  const raw = cookieValue(request, COOKIE);
   if (!/^[a-f0-9]{64}$/.test(raw || '')) return false;
   const active = await db.prepare('SELECT slot FROM activation_codes WHERE session_hash = ? AND revoked = 0')
     .bind(await hash(raw)).first();
   return Boolean(active);
 }
 
-async function readForm(request) {
-  if (!request.headers.get('Content-Type')?.startsWith('application/x-www-form-urlencoded') || !request.body) return null;
-  const reader = request.body.getReader();
-  const decoder = new TextDecoder();
-  let total = 0;
-  let text = '';
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) return new URLSearchParams(text + decoder.decode());
-      total += value.length;
-      if (total > 512) {
-        await reader.cancel();
-        return null;
-      }
-      text += decoder.decode(value, { stream: true });
-    }
-  } finally {
-    reader.releaseLock();
-  }
-}
-
-async function rateLimited(request, db, now) {
-  const visitor = await hash((request.headers.get('CF-Connecting-IP') || 'local') + ':activation');
-  const bucket = Math.floor(now / 60);
-  const [counter] = await db.batch([
-    db.prepare('INSERT INTO activation_attempts (visitor, bucket, attempts) VALUES (?, ?, 1) ' +
-      'ON CONFLICT (visitor, bucket) DO UPDATE SET attempts = min(attempts + 1, 13) RETURNING attempts')
-      .bind(visitor, bucket),
-    db.prepare('DELETE FROM activation_attempts WHERE bucket < ?').bind(bucket - 1)
-  ]);
-  return !counter.results?.[0] || counter.results[0].attempts > 12;
-}
-
 async function redeem(request, env, url) {
-  if (request.headers.get('Origin') !== url.origin) return reply('Forbidden', { status: 403 });
+  if (!sameOrigin(request, url)) return reply('Forbidden', { status: 403 });
   if (await authorized(request, env.DB)) return redirect('/');
   const form = await readForm(request);
   if (!form) return activationPage(messages.invalid, 400);
   const now = Math.floor(Date.now() / 1000);
-  if (await rateLimited(request, env.DB, now)) return activationPage(messages.rate, 429);
+  if (await rateLimited(request, env.DB, now, 'activation')) return activationPage(messages.rate, 429);
 
-  const code = String(form.get('code') || '').toUpperCase().replace(/[\s-]/g, '');
+  const code = normalizeActivationCode(form.get('code'));
   if (!/^THO[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{24}$/.test(code)) return activationPage(messages.invalid, 400);
   const token = hex(crypto.getRandomValues(new Uint8Array(32)));
   const result = await env.DB.prepare('UPDATE activation_codes SET session_hash = ?, activated_at = ? ' +
