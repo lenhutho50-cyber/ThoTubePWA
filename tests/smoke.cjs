@@ -1,0 +1,259 @@
+const assert = require('node:assert/strict');
+const { createServer } = require('node:http');
+const { readFile } = require('node:fs/promises');
+const { join, resolve } = require('node:path');
+const { chromium, webkit, devices } = require('playwright');
+
+const root = resolve(__dirname, '..');
+const mime = {
+  '.js': 'text/javascript', '.html': 'text/html', '.css': 'text/css',
+  '.webmanifest': 'application/manifest+json', '.png': 'image/png'
+};
+const { extname } = require('node:path');
+let version;
+const server = createServer(async (req, res) => {
+  const url = new URL(req.url, 'http://localhost');
+  if(process.env.THOTUBE_QA_TRACE) console.log("GET", url.pathname, url.search);
+  const rel = url.pathname.replace(/^\/ThoTubePWA\/?/, '') || 'index.html';
+  if (!/^(?:index\.html|app\.js|styles\.css|sw\.js|manifest\.webmanifest|icons\/[\w.-]+\.png)$/.test(rel)) {
+    res.writeHead(404).end();
+    return;
+  }
+  try {
+    let body = await readFile(join(root, rel));
+    // Emulate the next complete release on the same URL for the SW upgrade test.
+    if (version !== '3.0.0' && ['sw.js', 'app.js', 'index.html'].includes(rel)) {
+      body = body.toString('utf8').replaceAll('3.0.0', version);
+    }
+    res.writeHead(200, { 'Content-Type': mime[extname(rel)], 'Cache-Control': 'no-store', Connection: 'close' }).end(body);
+  } catch (_) { res.writeHead(404).end(); }
+});
+
+const item = (i, label = 'Video QA') => ({
+  videoId: String(i).padStart(11, 'v'), title: label + ' ' + i, author: 'Tho Tube QA', lengthSeconds: 180
+});
+const records = Array.from({ length: 28 }, (_, index) => item(index));
+const delay = (ms) => new Promise((done) => setTimeout(done, ms));
+
+function youtubeFixture() {
+  window.mockYT = { created: 0, loads: [], stopped: 0, paused: 0, cues: 0 };
+  window.YT = {
+    Player: class {
+      constructor(holder, config) {
+        window.mockYT.created += 1;
+        this.events = config.events;
+        this.id = config.videoId;
+        this.start = config.playerVars.start;
+        this.state = -1;
+        this.rate = 1;
+        this.frame = document.createElement('iframe');
+        this.frame.srcdoc = '<body style="background:#192c43;color:white;display:grid;place-items:center">YouTube QA</body>';
+        holder.replaceWith(this.frame);
+        setTimeout(() => this.events.onReady({ target: this }), 30);
+      }
+      change(data) { this.state = data; this.events.onStateChange({ data, target: this }); }
+      loadVideoById(options) { this.id = options.videoId; window.mockYT.loads.push(options); this.change(1); }
+      cueVideoById(options) { this.id = options.videoId; window.mockYT.cues += 1; this.change(5); }
+      getIframe() { return this.frame; }
+      getVideoData() { return { video_id: this.id, title: 'Tiêu đề chính thức' }; }
+      getPlayerState() { return this.state; }
+      playVideo() {
+        if (!window.mockYT.loads.length) window.mockYT.loads.push({videoId: this.id, startSeconds: this.start});
+        this.change(1);
+      }
+      pauseVideo() { window.mockYT.paused += 1; this.change(2); }
+      stopVideo() { window.mockYT.stopped += 1; this.change(0); }
+      destroy() { this.frame.remove(); }
+      getCurrentTime() { return 41; }
+      getAvailablePlaybackRates() { return [1, 1.25, 1.5]; }
+      getPlaybackRate() { return this.rate; }
+      setPlaybackRate(rate) { this.rate = rate; }
+    }
+  };
+  window.onYouTubeIframeAPIReady?.();
+}
+const fixture = '(' + youtubeFixture.toString() + ')()';
+
+async function smoke(engine, url) {
+  version = '3.0.0';
+  const browser = await engine.launch();
+  try {
+    const ctx = await browser.newContext({ ...devices['iPhone 15'], colorScheme: 'dark', serviceWorkers: 'block' });
+    const page = await ctx.newPage();
+    page.setDefaultTimeout(7500);
+    page.setDefaultNavigationTimeout(10000);
+    const errors = [];
+    const violations = [];
+    let apiLoads = 0;
+    let musicRequests = 0;
+    page.on('pageerror', (error) => errors.push(error.message));
+    page.on('console', (msg) => {
+      if (msg.text().includes('Content Security Policy')) violations.push(msg.text());
+    });
+    await page.route('https://i.ytimg.com/**', (route) => route.fulfill({
+      contentType: 'image/svg+xml',
+      body: '<svg xmlns="http://www.w3.org/2000/svg" width="480" height="270"><rect width="480" height="270" fill="#243447"/></svg>'
+    }));
+    await page.route('https://www.youtube.com/iframe_api', async (route) => {
+      apiLoads += 1;
+      await delay(200);
+      await route.fulfill({ contentType: 'text/javascript', body: fixture });
+    });
+    await page.route('https://yt.chocolatemoo53.com/**', async (route) => {
+      const params = new URL(route.request().url()).searchParams;
+      const q = params.get('q');
+      if (params.get('type') === 'Music') musicRequests += 1;
+      const curated = q === 'fast' ? [item(90, '<img src=x onerror=alert(1)>')].concat([{ ...item(91), videoId: 'invalid-id' }])
+        : q === 'slow' ? [item(98, 'Stale')] : q?.includes('trực tiếp') ? [{...item(95,'Livestream'),isLive:true}] : records;
+      await delay(q === 'slow' ? 600 : 45);
+      await route.fulfill({ json: curated }).catch(() => {});
+    });
+    await page.route('https://lrclib.net/api/**', (route) => route.fulfill({ json: [{ trackName: 'Kiểm thử', plainLyrics: 'Một câu hát' }] }));
+    await page.goto(url, { waitUntil: "domcontentloaded" });
+    await page.getByText('Video QA 0', { exact: true }).waitFor();
+    assert.equal(apiLoads, 0, 'YouTube must remain lazy until the first video');
+
+    const main = page.locator('#mainContent');
+    await main.evaluate((el) => { el.scrollTop = 520; });
+    const categoryPosition = await main.evaluate((el) => el.scrollTop);
+    await page.locator('[data-cat="music"]').click();
+    await page.waitForFunction(() => !document.querySelector('#feedSection').hasAttribute('aria-busy'));
+    await page.locator('[data-cat="home"]').click();
+    await page.waitForFunction(() => !document.querySelector('#feedSection').hasAttribute('aria-busy'));
+    assert.equal(await main.evaluate((el) => el.scrollTop), categoryPosition);
+    await page.locator('[data-cat="music"]').click();
+    await page.waitForFunction(() => !document.querySelector('#feedSection').hasAttribute('aria-busy'));
+    assert.equal(musicRequests, 1, 'cached category');
+
+    console.log(engine.name() + ': category passed');
+    await page.locator('#toggleSearchBtn').click();
+    const search = page.locator('#searchInput');
+    await search.fill('slow');
+    await search.press('Enter');
+    await search.fill('fast');
+    await search.press('Enter');
+    await page.getByText('<img src=x onerror=alert(1)> 90', { exact: true }).waitFor();
+    await delay(650);
+    assert.equal(await page.locator('.video-card').count(), 1);
+    assert.equal(await page.locator('img[src="x"]').count(), 0);
+    await page.locator('[data-cat="home"]').click();
+    await page.waitForFunction(() => !document.querySelector('#feedSection').hasAttribute('aria-busy'));
+    await main.evaluate((el) => { el.scrollTop = 0; });
+    await page.locator('.video-card').first().click();
+    await page.waitForFunction(() => window.mockYT?.loads.length === 1);
+    const iframe = await page.locator('#ytPlayerMount iframe').elementHandle();
+    console.log(engine.name() + ': player loaded');
+    await page.locator('#minimizeWatchBtn').click();
+    await page.locator('#miniPlayerBar').waitFor();
+    if (process.env.THOTUBE_QA_SCREENSHOTS) await page.screenshot({path: join(process.env.THOTUBE_QA_SCREENSHOTS, engine.name() + '-mini.png'),timeout:4000});
+    assert.ok((await iframe.boundingBox()).height >= 200, 'mini YouTube player remains visible');
+    await page.locator('#miniPlayPauseBtn').click();
+    assert.equal(await page.locator('#miniPlayPauseBtn').getAttribute('aria-label'), 'Phát');
+    await page.locator('#miniPlayerInfo').click();
+    assert.equal(await page.evaluate(() => window.mockYT.created), 1);
+    assert.equal(await iframe.evaluate((el) => el.isConnected), true);
+    await page.locator('#watchFullscreenBtn').click();
+    await page.locator('#exitFullscreenBtn').waitFor();
+    assert.equal(await iframe.evaluate((el) => el.isConnected), true);
+    await page.locator('#exitFullscreenBtn').click();
+    await page.locator('#watchRotateBtn').click();
+    await page.locator('body.force-landscape').waitFor();
+    if (process.env.THOTUBE_QA_SCREENSHOTS) await page.screenshot({path: join(process.env.THOTUBE_QA_SCREENSHOTS, engine.name() + '-landscape.png'),timeout:4000});
+    await page.locator('#exitFullscreenBtn').click();
+    await page.locator('#watchSavePlaylistBtn').click();
+    await page.locator('#watchLyricsBtn').click();
+    await page.getByText('Một câu hát', { exact: false }).waitFor();
+    await page.locator('#closeSubModalBtn').click();
+    await page.locator('#watchDualBtn').click();
+    await page.locator('.dual-item').nth(1).click();
+    await page.waitForFunction(() => window.mockYT.loads.length === 2);
+    assert.equal(await page.evaluate(() => window.mockYT.created), 1);
+    assert.equal(apiLoads, 1);
+    await page.locator('#closeWatchBtn').click();
+    assert.equal(await page.evaluate(() => window.mockYT.stopped), 1);
+    await page.locator('[data-tab="donate"]').click();
+    assert.equal(await page.locator('#donateModal img').getAttribute('src'), './icons/thotube-donate-qr.png');
+    await page.locator('#closeDonateBtn').click();
+    await page.locator('#toggleThemeHeaderBtn').click();
+    assert.equal(await page.locator('html').getAttribute('data-theme'), 'light');
+
+    await page.locator('[data-cat="live"]').click();
+    await page.getByText('Livestream 95', { exact: true }).click();
+    await page.locator('#liveChatFallbackNote').waitFor();
+    assert.match(await page.locator('#openLiveChatExternal').getAttribute('href'), /youtube\.com\/live_chat/);
+    await page.locator('#collapseLiveChatBtn').click();
+    await page.locator('#collapsedLiveChatBar').waitFor();
+    await page.locator('#closeWatchBtn').click();
+
+    const wave = Buffer.alloc(16044);
+    wave.write('RIFF', 0); wave.writeUInt32LE(16036, 4);
+    wave.write('WAVEfmt ', 8); wave.writeUInt32LE(16, 16); wave.writeUInt16LE(1, 20);
+    wave.writeUInt16LE(1, 22); wave.writeUInt32LE(8000, 24); wave.writeUInt32LE(16000, 28);
+    wave.writeUInt16LE(2, 32); wave.writeUInt16LE(16, 34); wave.write('data', 36); wave.writeUInt32LE(16000, 40);
+    await page.locator('#localAudioInput').setInputFiles({ name:'local.wav', mimeType:'audio/wav', buffer:wave });
+    await page.locator('#watchSection[data-mode=native]').waitFor();
+    const media = page.locator('#nativeVideoPlayer');
+    await page.waitForFunction(() => {
+      const video = document.querySelector('#nativeVideoPlayer');
+      return video.readyState >= 1 || video.error;
+    }, null, {timeout: 4000}).catch(async (error) => {
+      await page.locator('#playLocalBtn').click();
+      await page.waitForFunction(() => document.querySelector('#nativeVideoPlayer').readyState >= 1, null, {timeout: 5000})
+        .catch(async () => { console.log(await media.evaluate((video) => [video.error?.message, video.networkState, video.readyState, video.paused])); throw error; });
+    });
+    const mediaError = await media.evaluate((video) => video.error?.code || 0);
+    if (engine === webkit && process.platform === 'win32' && mediaError === 4) {
+      // The Windows WebKit port also rejects this Blob in an isolated <video>.
+      await page.getByText('Không thể phát tệp này.', {exact: false}).waitFor();
+      console.log('webkit: validated local-file error UI; Windows media backend rejected fixture');
+    } else {
+      assert.equal(mediaError, 0, 'the local fixture must decode');
+    }
+    assert.equal(await page.locator('#ytPlayerMount').isHidden(), true);
+    await page.locator('#closeWatchBtn').click();
+
+    assert.deepEqual(errors, []);
+    assert.deepEqual(violations, []);
+    console.log(engine.name() + ': feed, cache, cancellation, playlist, donation, theme, live chat, local media, player, mini and fullscreen passed');
+
+    await ctx.close();
+    const swContext = await browser.newContext({ ...devices['iPhone 15'] });
+    const swPage = await swContext.newPage();
+    swPage.setDefaultTimeout(15000);
+    let swLoads = 0;
+    swPage.on('framenavigated', (frame) => { if (frame === swPage.mainFrame()) swLoads++; });
+    await swPage.addInitScript(() => {
+      if (!sessionStorage.getItem('qa_initialized')) {
+        localStorage.setItem('thotube_theme', 'light');
+        localStorage.setItem('thotube_playlist', JSON.stringify([{ videoId: 'aaaaaaaaaaa', title: 'Saved' }]));
+        sessionStorage.setItem('qa_initialized', '1');
+      }
+    });
+    await swPage.goto(url, {waitUntil:'domcontentloaded'});
+    await swPage.waitForFunction(() => !!navigator.serviceWorker.controller, null, { polling: 200 });
+    assert.equal(swLoads, 1, 'first service worker install must not reload');
+    version = '3.0.1';
+    await swPage.evaluate(async () => (await navigator.serviceWorker.getRegistration()).update());
+    await swPage.locator('#updateBanner').waitFor();
+    assert.equal(swLoads, 1, 'a pending update must not reload');
+    await swPage.locator('#applyUpdateBtn').click();
+    await swPage.waitForFunction(() => !!document.querySelector('script[src*="3.0.1"]'));
+    assert.equal(await swPage.locator('html').getAttribute('data-theme'), 'light');
+    assert.equal(await swPage.evaluate(() => JSON.parse(localStorage.getItem('thotube_playlist')).length), 1);
+    assert.equal(swLoads, 2, 'only explicit updates reload');
+    await swContext.setOffline(true);
+    await swPage.reload({ waitUntil: 'domcontentloaded' });
+    await swPage.locator('#offlineBanner').waitFor();
+    console.log(engine.name() + ': SW offline launch and explicit upgrade passed');
+  } finally { await browser.close(); }
+}
+
+server.listen(0, '127.0.0.1', async () => {
+  try {
+    const url = 'http://127.0.0.1:' + server.address().port + '/ThoTubePWA/';
+    for (const engine of [chromium, webkit]) await smoke(engine, url);
+  } catch (error) {
+    console.error(error);
+    process.exitCode = 1;
+  } finally { server.close(); }
+});

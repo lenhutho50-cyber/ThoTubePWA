@@ -1,0 +1,42 @@
+# Tho Tube V3.0 — Tiến độ
+
+## Giai đoạn 1 — Kiểm kê và đo mốc
+
+- Máy chủ GitHub có nhánh chính ở `cd12509`. Lịch sử gồm năm commit, trong đó `67535ea` thêm trình phát và Mini Player, `cd12509` thêm nút xoay ngang.
+- Clone sạch và tạo worktree cho `codex/thotube-v3-ultra-smooth`. Không thấy checkout Antigravity trong những thư mục đã kiểm tra. Không sửa checkout nguồn.
+- Các lỗi chính gồm iframe bị ẩn khi thu nhỏ, khởi tạo YouTube ngay lúc mở trang, nút thoát fullscreen bị khuất, xử lý cập nhật tự reload, API trả kết quả cũ khi hủy và Worker nhận host upstream từ request.
+- Baseline Lighthouse trên Chromium, với máy chủ cục bộ và mạng ngoài, cho 93 hiệu năng, 94 trợ năng, 100 best practices, 91 SEO. Bài đo đối chứng ổn định dùng fixture riêng.
+
+## Giai đoạn 2 — Mã nguồn
+
+- [x] Để iframe tồn tại xuyên suốt khi đổi video, thu nhỏ, mở lại hoặc đổi hướng. Chỉ tải IFrame API khi cần. Thêm xử lý autoplay bị chặn, retry và lỗi nhúng.
+- [x] Bảo toàn tab, vị trí cuộn và số mục hiển thị. Bổ sung API cache giới hạn kích thước, thời hạn, hủy request, thử nguồn dự phòng và lọc dữ liệu đầu vào.
+- [x] Giữ logo, mã QR và thông tin ủng hộ. Cải thiện nút thoát toàn màn hình, safe area, kích thước chạm, theme sáng/tối và reduced motion.
+- [x] Cập nhật Service Worker, cache theo phiên bản, giữ shell trước và dữ liệu cục bộ. Reload sau khi người dùng chọn cập nhật.
+- [x] Worker chỉ gọi các nguồn HTTPS do quản trị viên cấu hình, kiểm tra method, đường dẫn và tham số, giới hạn dung lượng và thời gian, chỉ trả metadata.
+- [x] Giữ luồng âm thanh tệp cục bộ, EQ, giảm giọng stereo, playlist, lời, live chat, hẹn giờ, khóa trẻ em và hai khung chọn bài. Thông báo rõ đổi tông hiện dùng resampling nên đổi tempo.
+
+## Giai đoạn 3 — Xác minh và bàn giao
+
+- [x] Smoke test Chromium/WebKit và kiểm thử Worker thành công. Đã thử cập nhật có chủ đích, không tự tải lại và khởi động offline.
+- [x] Đo trước/sau, xem ảnh Mini Player và xoay ngang. Kiểm tra thêm một video thật từ YouTube trong WebKit. Trình phát báo đang phát và không có lỗi CSP.
+- Bàn giao trên nhánh `codex/thotube-v3-ultra-smooth`. PR là nơi duyệt mã và theo dõi trạng thái. Main, Pages và Worker production chờ người dùng duyệt.
+
+## Hiệu năng trước và sau
+
+Ba lượt trên mỗi trình duyệt với viewport di động và API fixture cùng độ trễ 250 ms. Giá trị là trung vị, tính bằng ms.
+
+| Trình duyệt | Có video đầu tiên | Danh sách mới từ mạng | Quay lại danh mục đã mở |
+|---|---:|---:|---:|
+| Chromium | 473 → 215 | 479 → 506 | 297 → 45 |
+| WebKit | 463 → 191 | 470 → 492 | 346 → 57 |
+
+Phiên bản mới hiển thị gợi ý sẵn có ngay và chỉ tải YouTube API khi mở video. Danh sách mới đến từ mạng không nhanh hơn trong phép đo này. Lượt đo Lighthouse Chromium của bản cuối cho 93 hiệu năng, 100 trợ năng, 100 best practices, 100 SEO. So với mốc 93/94/100/91, FCP 1,2 → 0,9 s, LCP 3,1 → 2,9 s và CLS 0. Điểm Lighthouse và TBT dao động giữa các lượt.
+
+## Giới hạn kiểm thử
+
+- Playwright WebKit chạy ở chế độ mô phỏng viewport di động trên Windows. Cần kiểm tra trên iPhone 16 thật ở chế độ Safari và PWA cài màn hình chính trước khi xác nhận trải nghiệm trên iOS 26.
+- YouTube, LRCLIB và nguồn metadata có thể giới hạn tuỳ video, khu vực hoặc trạng thái dịch vụ. Fixture kiểm tra luồng ứng dụng, không thay thế thử nghiệm phát sóng thật.
+
+- Chromium phát tệp cục bộ trong kiểm thử. Windows WebKit từ chối cùng tệp trên một trang tối giản, nên lượt WebKit kiểm tra luồng chọn tệp và trạng thái lỗi. Chưa xác minh giải mã tệp, PiP và 60 FPS trên iPhone thật.
+- Service Worker V3 chỉ chủ động reload khi người dùng bấm cập nhật. Một tab còn chạy JavaScript V2 vẫn có thể áp dụng hành vi reload của V2 trong lần chuyển phiên bản đầu tiên.
