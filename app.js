@@ -386,6 +386,7 @@
       playerVars: {
         autoplay: 1,
         playsinline: 1,
+        fs: 0,
         rel: 0,
         modestbranding: 1,
         hl: 'vi'
@@ -419,6 +420,7 @@
     els.nativeVideoPlayer.classList.add('hidden');
 
     els.watchSection.classList.remove('hidden');
+    document.body.classList.add('watching');
     els.watchTitle.textContent = item.title;
     els.watchSubline.textContent = item.author || 'YouTube Player (Tho Tube PWA)';
 
@@ -459,6 +461,7 @@
     closeLiveChat();
 
     els.watchSection.classList.remove('hidden');
+    document.body.classList.add('watching');
     els.watchTitle.textContent = state.currentVideo.title;
     els.watchSubline.textContent = state.currentVideo.author;
 
@@ -1027,6 +1030,7 @@
       stopNativeVideo();
       closeLiveChat();
       els.watchSection.classList.add('hidden');
+      document.body.classList.remove('watching');
     };
 
     els.watchLiveChatBtn.onclick = () => {
