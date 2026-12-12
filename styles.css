@@ -126,9 +126,8 @@ button, input { font-family: inherit; }
 }
 
 .brand-logo {
-  height: 26px;
-  width: auto;
-  max-width: 122px;
+  width: 36px;
+  height: 36px;
   object-fit: contain;
 }
 

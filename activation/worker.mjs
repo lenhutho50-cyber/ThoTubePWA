@@ -1,10 +1,12 @@
+import { startupImages, startupLinks } from './startup-images.mjs';
 import { normalizeActivationCode } from './code-format.mjs';
 import { reply, redirect, hex, hash, readForm, rateLimited, cookieValue, sameOrigin } from './http.mjs';
 
 const COOKIE = '__Host-thotube_session';
 const PUBLIC_FILES = new Set([
   '/manifest.webmanifest', '/sw.js', '/icons/apple-touch-icon.png',
-  '/icons/icon-192.png', '/icons/icon-512.png', '/icons/thotube-logo.png'
+  '/icons/favicon.png', '/icons/icon-192.png', '/icons/icon-512.png', '/icons/thotube-logo.webp',
+  ...startupImages.map(({ path }) => '/' + path)
 ]);
 
 const messages = {
@@ -18,19 +20,21 @@ function activationPage(message, status = 200) {
   return reply('<!doctype html><html lang="vi"><head><meta charset="utf-8">' +
     '<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">' +
     '<meta name="theme-color" content="#151419"><meta name="apple-mobile-web-app-capable" content="yes">' +
-    '<title>Kích hoạt Tho Tube</title><link rel="manifest" href="/manifest.webmanifest">' +
-    '<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">' +
+    '<title>Kích hoạt Tho Tube</title><link rel="manifest" href="/manifest.webmanifest?v=2">' +
+    '<link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png?v=2">' +
+    '<link rel="icon" type="image/png" sizes="48x48" href="/icons/favicon.png?v=2">' +
+    startupLinks +
     '<style>*,*::before,*::after{box-sizing:border-box}html{color-scheme:dark}' +
     'body{margin:0;min-height:100svh;display:grid;place-items:center;background:#151419;color:#fff;font:16px system-ui;' +
     'padding:max(24px,env(safe-area-inset-top)) max(20px,env(safe-area-inset-right)) max(24px,env(safe-area-inset-bottom)) max(20px,env(safe-area-inset-left))}' +
     'main{width:min(100%,420px);padding:24px;border:1px solid #433d46;border-radius:18px;background:#201e24}' +
-    'img{display:block;max-width:136px;height:38px;object-fit:contain;margin-bottom:18px}' +
+    'img{display:block;width:104px;height:auto;margin:0 auto 18px}' +
     'h1{font-size:25px;margin:0 0 8px}p{color:#d7cfd9;line-height:1.5}label{display:block;margin-top:22px}' +
     'input,button{width:100%;min-height:48px;margin-top:9px;border-radius:8px;font:inherit}' +
     'input{border:1px solid #7d7384;padding:10px 12px;background:#151419;color:#fff}' +
     'button{border:0;padding:10px 14px;background:#b71b3b;color:#fff;font-weight:700;cursor:pointer}' +
     '.message{color:#ffb2c0}details{margin-top:20px;color:#dfd6e1;font-size:14px}</style></head><body>' +
-    '<main><img src="/icons/thotube-logo.png" alt="Tho Tube"><h1>Kích hoạt Tho Tube</h1>' +
+    '<main><img src="/icons/thotube-logo.webp?v=2" alt="Tho Tube"><h1>Kích hoạt Tho Tube</h1>' +
     '<p>Nhập mã bạn được cấp để mở ứng dụng.</p>' + notice +
     '<form method="post" action="/activate"><label for="code">Mã kích hoạt</label>' +
     '<input id="code" name="code" type="text" maxlength="48" autocapitalize="characters" autocorrect="off" spellcheck="false" autocomplete="off" required>' +

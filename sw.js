@@ -1,16 +1,17 @@
 const CACHE_PREFIX = 'thotube-pwa-';
-const VERSION = '3.0.0';
+const VERSION = '3.0.1';
 const CACHE_NAME = CACHE_PREFIX + 'v' + VERSION;
 const ROOT = new URL('./', self.registration.scope);
 const SHELL = [
   'index.html',
   'styles.css?v=' + VERSION,
   'app.js?v=' + VERSION,
-  'manifest.webmanifest',
-  'icons/apple-touch-icon.png',
-  'icons/icon-192.png',
-  'icons/icon-512.png',
-  'icons/thotube-logo.png',
+  'manifest.webmanifest?v=2',
+  'icons/apple-touch-icon.png?v=2',
+  'icons/favicon.png?v=2',
+  'icons/icon-192.png?v=2',
+  'icons/icon-512.png?v=2',
+  'icons/thotube-logo.webp?v=2',
   'icons/thotube-donate-qr.png'
 ].map((path) => new URL(path, ROOT).href);
 const INDEX = SHELL[0];

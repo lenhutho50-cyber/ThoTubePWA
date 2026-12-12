@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = '3.0.0';
+  const APP_VERSION = '3.0.1';
   const VIDEO_ID = /^[A-Za-z0-9_-]{11}$/;
   const API_CACHE_MS = 120_000;
   const apiCache = new Map();
@@ -535,7 +535,7 @@
       const img = card.querySelector('img');
       img.loading = renderedCount < 2 ? 'eager' : 'lazy';
       img.decoding = 'async';
-      img.addEventListener('error', () => { img.src = './icons/icon-192.png'; }, { once: true });
+      img.addEventListener('error', () => { img.src = './icons/icon-192.png?v=2'; }, { once: true });
       img.src = 'https://i.ytimg.com/vi/' + item.videoId + '/hqdefault.jpg';
       const duration = item.isLive ? 'TRỰC TIẾP' : formatDuration(item.lengthSeconds);
       if (duration) {
@@ -860,7 +860,7 @@
     setMediaMode('native');
     enterWatch({ videoId: null, title: file.name.replace(/\.[^.]+$/, ''), author: 'Tệp trên iPhone', isLive: false });
     els.playerStage.dataset.aspect = '16:9';
-    els.miniPlayerThumb.src = './icons/icon-192.png';
+    els.miniPlayerThumb.src = './icons/icon-192.png?v=2';
     closeLiveChat();
     clearPlayerOverlays();
     els.nativeVideoPlayer.src = url;
@@ -1014,7 +1014,7 @@
         title,
         artist,
         album: 'Tho Tube PWA',
-        artwork: [{ src: './icons/icon-512.png', sizes: '512x512', type: 'image/png' }]
+        artwork: [{ src: './icons/icon-512.png?v=2', sizes: '512x512', type: 'image/png' }]
       });
       navigator.mediaSession.setActionHandler('play', playNative);
       navigator.mediaSession.setActionHandler('pause', () => els.nativeVideoPlayer.pause());
