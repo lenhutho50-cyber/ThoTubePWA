@@ -1199,6 +1199,32 @@ body.in-app-fullscreen .floating-menu-btn {
   opacity: 0.65;
 }
 
+/* Force 90deg landscape rotation on iPhone even when Orientation Lock is ON */
+body.force-landscape .player-sticky-wrap {
+  position: fixed;
+  inset: 0;
+  z-index: 45;
+  background: #000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+}
+body.force-landscape .player-stage {
+  width: 100dvh !important;
+  height: 100vw !important;
+  max-height: none !important;
+  aspect-ratio: auto !important;
+  transform: rotate(90deg);
+  transform-origin: center center;
+  flex-shrink: 0;
+}
+body.force-landscape .floating-menu-btn {
+  z-index: 50;
+  bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+  right: calc(16px + env(safe-area-inset-right, 0px));
+}
+
 /* Toast */
 .toast {
   position: fixed;

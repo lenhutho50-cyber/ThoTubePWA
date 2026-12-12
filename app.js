@@ -90,6 +90,7 @@
     watchLiveChatBtn: $('watchLiveChatBtn'),
     watchLiveChatLabel: $('watchLiveChatLabel'),
     watchFullscreenBtn: $('watchFullscreenBtn'),
+    watchRotateBtn: $('watchRotateBtn'),
     watchPipBtn: $('watchPipBtn'),
     watchSavePlaylistBtn: $('watchSavePlaylistBtn'),
     watchLyricsBtn: $('watchLyricsBtn'),
@@ -716,12 +717,27 @@
   function toggleInAppFullscreen() {
     state.inAppFullscreen = !state.inAppFullscreen;
     document.body.classList.toggle('in-app-fullscreen', state.inAppFullscreen);
+    if (!state.inAppFullscreen) document.body.classList.remove('force-landscape');
     els.watchFullscreenBtn.textContent = state.inAppFullscreen ? '✕ Thoát toàn màn hình' : '⛶ Toàn màn hình';
+  }
+
+  function toggleForceLandscape() {
+    const next = !document.body.classList.contains('force-landscape');
+    document.body.classList.toggle('force-landscape', next);
+    document.body.classList.toggle('in-app-fullscreen', next);
+    state.inAppFullscreen = next;
+    els.watchFullscreenBtn.textContent = next ? '✕ Thoát toàn màn hình' : '⛶ Toàn màn hình';
+    if (next) {
+      try { screen.orientation?.lock?.('landscape').catch(() => {}); } catch (_) {}
+      showToast('Đã xoay ngang. Bấm nút Tho Tube hoặc vuốt quay lại để thoát');
+    } else {
+      try { screen.orientation?.unlock?.(); } catch (_) {}
+    }
   }
 
   function exitInAppFullscreen() {
     state.inAppFullscreen = false;
-    document.body.classList.remove('in-app-fullscreen');
+    document.body.classList.remove('in-app-fullscreen', 'force-landscape');
     els.watchFullscreenBtn.textContent = '⛶ Toàn màn hình';
   }
 
@@ -1307,6 +1323,7 @@
     };
 
     els.watchFullscreenBtn.onclick = toggleInAppFullscreen;
+    els.watchRotateBtn.onclick = toggleForceLandscape;
     els.watchPipBtn.onclick = async () => {
       try {
         if (document.pictureInPictureElement) await document.exitPictureInPicture();
