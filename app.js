@@ -1,29 +1,26 @@
 (() => {
   'use strict';
 
-  // ---- Service Worker ----
-  if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
-    navigator.serviceWorker.register('./sw.js').catch(() => {});
-  }
-
-  // ---- Constants & State ----
+  const APP_VERSION = '2.0.0';
   const DEFAULT_INVIDIOUS_POOL = ['https://yt.chocolatemoo53.com'];
   const EQ_FREQS = [60, 230, 910, 3600, 7500, 14000];
   const EQ_LABELS = ['60Hz', '230Hz', '910Hz', '3.6kHz', '7.5kHz', '14kHz'];
+  const SPAM_REGEX = /\b(xổ số|kqxs|soi cầu|lô đề|tài xỉu|nổ hũ|bắn cá|cá độ)\b/i;
 
   const FALLBACK_FEED = [
     { videoId: 'jfKfPfyJRdk', title: 'lofi hip hop radio - beats to relax/study to', author: 'Lofi Girl', isLive: true, lengthSeconds: 0, viewText: 'Đang phát trực tiếp' },
     { videoId: '4xDzrJKXOOY', title: 'synthwave radio - chill synth / retro beats', author: 'Lofi Girl', isLive: true, lengthSeconds: 0, viewText: 'Đang phát trực tiếp' },
-    { videoId: '5qap5aO4i9A', title: 'Nhạc Thư Giãn Không Lời Piano & Acoustic', author: 'Chill Vibes VN', isLive: false, lengthSeconds: 3600, viewText: 'Nhạc thư giãn' },
-    { videoId: 'DWcJFNfaw9c', title: 'Relaxing Guitar & Ambient Music Mix', author: 'Acoustic Garden', isLive: false, lengthSeconds: 2420, viewText: 'Âm nhạc' }
+    { videoId: '5qap5aO4i9A', title: 'Nhạc Thư Giãn Không Lời Piano & Acoustic', author: 'Chill Vibes VN', isLive: false, lengthSeconds: 3600, viewText: '' },
+    { videoId: 'DWcJFNfaw9c', title: 'Relaxing Guitar & Ambient Music Mix', author: 'Acoustic Garden', isLive: false, lengthSeconds: 2420, viewText: '' }
   ];
 
   const state = {
     theme: localStorage.getItem('thotube_theme') || 'dark',
     category: 'home',
-    tab: 'home',
     currentVideo: null,
     playerMode: 'none', // 'yt' | 'native'
+    isMinimized: false,
+    inAppFullscreen: false,
     speed: 1.0,
     pitch: 0,
     eqPreset: 'Mặc định',
@@ -40,24 +37,33 @@
     apiInstances: [...DEFAULT_INVIDIOUS_POOL],
     ytReady: false,
     ytPlayer: null,
-    pendingYtId: null
+    pendingYtId: null,
+    feedItems: [],
+    visibleCount: 12,
+    savedScrollY: 0,
+    activeBlobUrl: null,
+    waitingWorker: null,
+    reloadingForUpdate: false
   };
 
-  // WebAudio graph for native/stream playback
+  let feedAbortCtrl = null;
+  let resumeTimer = null;
+
   const audioGraph = {
     ctx: null,
     src: null,
     filters: [],
     dryGain: null,
     wetGain: null,
-    splitter: null,
-    merger: null,
     wiredEl: null
   };
 
-  // ---- DOM Refs ----
   const $ = (id) => document.getElementById(id);
   const els = {
+    offlineBanner: $('offlineBanner'),
+    updateBanner: $('updateBanner'),
+    applyUpdateBtn: $('applyUpdateBtn'),
+    dismissUpdateBtn: $('dismissUpdateBtn'),
     iosInstallBanner: $('iosInstallBanner'),
     dismissInstallBanner: $('dismissInstallBanner'),
     brandHomeBtn: $('brandHomeBtn'),
@@ -67,14 +73,24 @@
     toggleSearchBtn: $('toggleSearchBtn'),
     toggleThemeHeaderBtn: $('toggleThemeHeaderBtn'),
     chipsBar: $('chipsBar'),
+    mainContent: $('mainContent'),
     watchSection: $('watchSection'),
+    playerStage: $('playerStage'),
     ytPlayerMount: $('ytPlayerMount'),
     nativeVideoPlayer: $('nativeVideoPlayer'),
+    playerBuffering: $('playerBuffering'),
+    playerErrorOverlay: $('playerErrorOverlay'),
+    playerErrorMsg: $('playerErrorMsg'),
+    retryPlayerBtn: $('retryPlayerBtn'),
+    openYtFallbackLink: $('openYtFallbackLink'),
     watchTitle: $('watchTitle'),
     watchSubline: $('watchSubline'),
+    minimizeWatchBtn: $('minimizeWatchBtn'),
     closeWatchBtn: $('closeWatchBtn'),
     watchLiveChatBtn: $('watchLiveChatBtn'),
     watchLiveChatLabel: $('watchLiveChatLabel'),
+    watchFullscreenBtn: $('watchFullscreenBtn'),
+    watchPipBtn: $('watchPipBtn'),
     watchSavePlaylistBtn: $('watchSavePlaylistBtn'),
     watchLyricsBtn: $('watchLyricsBtn'),
     watchDualBtn: $('watchDualBtn'),
@@ -88,11 +104,20 @@
     feedSection: $('feedSection'),
     feedStatus: $('feedStatus'),
     videoGrid: $('videoGrid'),
+    feedLoadMoreWrap: $('feedLoadMoreWrap'),
+    loadMoreBtn: $('loadMoreBtn'),
     dualPane: $('dualPane'),
     dualSearchInput: $('dualSearchInput'),
     dualSearchBtn: $('dualSearchBtn'),
     dualResults: $('dualResults'),
     closeDualPaneBtn: $('closeDualPaneBtn'),
+    miniPlayerBar: $('miniPlayerBar'),
+    miniPlayerInfo: $('miniPlayerInfo'),
+    miniPlayerThumb: $('miniPlayerThumb'),
+    miniPlayerTitle: $('miniPlayerTitle'),
+    miniPlayerSub: $('miniPlayerSub'),
+    miniPlayPauseBtn: $('miniPlayPauseBtn'),
+    miniCloseBtn: $('miniCloseBtn'),
     floatingMenuBtn: $('floatingMenuBtn'),
     bottomNav: $('bottomNav'),
     functionsModal: $('functionsModal'),
@@ -146,7 +171,45 @@
     }
   }
 
-  // ---- iOS Install Prompt Banner ----
+  // ---- Service Worker & Auto-Update Lifecycle ----
+  function initServiceWorker() {
+    if (!('serviceWorker' in navigator) || !location.protocol.startsWith('http')) return;
+    navigator.serviceWorker.register('./sw.js').then((reg) => {
+      if (reg.waiting) {
+        state.waitingWorker = reg.waiting;
+        els.updateBanner.classList.remove('hidden');
+      }
+      reg.addEventListener('updatefound', () => {
+        const nw = reg.installing;
+        if (!nw) return;
+        nw.addEventListener('statechange', () => {
+          if (nw.state === 'installed' && navigator.serviceWorker.controller) {
+            state.waitingWorker = nw;
+            els.updateBanner.classList.remove('hidden');
+          }
+        });
+      });
+    }).catch(() => {});
+
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (state.reloadingForUpdate) return;
+      state.reloadingForUpdate = true;
+      window.location.reload();
+    });
+  }
+
+  function initNetworkStatus() {
+    const sync = () => {
+      els.offlineBanner.classList.toggle('hidden', navigator.onLine !== false);
+    };
+    window.addEventListener('online', () => {
+      sync();
+      showToast('Đã kết nối lại mạng');
+    });
+    window.addEventListener('offline', sync);
+    sync();
+  }
+
   function checkIosInstallBanner() {
     const isIos = /iphone|ipad|ipod/i.test(navigator.userAgent) ||
       (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
@@ -158,10 +221,17 @@
     }
   }
 
-  // ---- API Helpers (Invidious CORS Pool + Optional Cloudflare Worker) ----
-  async function fetchJsonWithTimeout(url, timeoutMs = 5500) {
+  // ---- API Helpers with AbortController ----
+  async function fetchJsonWithTimeout(url, timeoutMs = 5500, externalSignal = null) {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+    if (externalSignal) {
+      if (externalSignal.aborted) {
+        clearTimeout(timer);
+        throw new DOMException('Aborted', 'AbortError');
+      }
+      externalSignal.addEventListener('abort', () => ctrl.abort(), { once: true });
+    }
     try {
       const res = await fetch(url, { signal: ctrl.signal });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -171,10 +241,10 @@
     }
   }
 
-  async function apiGet(action, params = {}) {
+  async function apiGet(action, params = {}, signal = null) {
     if (state.workerUrl) {
       const qs = new URLSearchParams({ action, ...params }).toString();
-      return await fetchJsonWithTimeout(`${state.workerUrl.replace(/\/$/, '')}?${qs}`, 7000);
+      return await fetchJsonWithTimeout(`${state.workerUrl.replace(/\/$/, '')}?${qs}`, 7000, signal);
     }
 
     let path = '';
@@ -186,25 +256,30 @@
 
     for (const base of state.apiInstances) {
       try {
-        return await fetchJsonWithTimeout(`${base}${path}`, 5000);
-      } catch (_) {}
+        return await fetchJsonWithTimeout(`${base}${path}`, 5000, signal);
+      } catch (e) {
+        if (e.name === 'AbortError') throw e;
+      }
     }
 
-    // Try discovering fresh CORS instances dynamically
     try {
-      const list = await fetchJsonWithTimeout('https://api.invidious.io/instances.json?sort_by=health', 5000);
+      const list = await fetchJsonWithTimeout('https://api.invidious.io/instances.json?sort_by=health', 5000, signal);
       const candidates = list
         .filter(([, meta]) => meta && meta.api && meta.type === 'https')
         .slice(0, 8)
         .map(([domain]) => `https://${domain}`);
       for (const base of candidates) {
         try {
-          const data = await fetchJsonWithTimeout(`${base}${path}`, 4000);
+          const data = await fetchJsonWithTimeout(`${base}${path}`, 4000, signal);
           if (!state.apiInstances.includes(base)) state.apiInstances.unshift(base);
           return data;
-        } catch (_) {}
+        } catch (e) {
+          if (e.name === 'AbortError') throw e;
+        }
       }
-    } catch (_) {}
+    } catch (e) {
+      if (e.name === 'AbortError') throw e;
+    }
 
     throw new Error('Không kết nối được nguồn danh sách video');
   }
@@ -219,59 +294,95 @@
     return h > 0 ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
   }
 
+  function formatViews(raw) {
+    if (raw.viewText) return raw.viewText;
+    if (raw.viewCountText) return raw.viewCountText;
+    const n = Number(raw.viewCount);
+    if (!Number.isFinite(n) || n <= 0) return '';
+    if (n >= 1000000) return `${(n / 1000000).toFixed(1).replace('.0', '')} Tr lượt xem`;
+    if (n >= 1000) return `${Math.round(n / 1000)} N lượt xem`;
+    return `${n} lượt xem`;
+  }
+
   function normalizeItem(raw) {
     if (!raw || !raw.videoId) return null;
-    const isLive = raw.liveNow === true || raw.isLive === true || (raw.lengthSeconds === 0 && /trực tiếp|live/i.test(raw.title || ''));
+    const title = String(raw.title || '').trim();
+    if (!title || SPAM_REGEX.test(title)) return null;
+    const isLive = raw.liveNow === true || raw.isLive === true || (raw.lengthSeconds === 0 && /trực tiếp|live/i.test(title));
     return {
       videoId: raw.videoId,
-      title: raw.title || 'Video YouTube',
+      title,
       author: raw.author || '',
       isLive,
-      lengthSeconds: raw.lengthSeconds || 0,
-      viewText: raw.viewText || (raw.viewCountText || '')
+      lengthSeconds: Number(raw.lengthSeconds || 0),
+      viewText: formatViews(raw),
+      publishedText: raw.publishedText || ''
     };
   }
 
+  function dedupeItems(items) {
+    const seen = new Set();
+    return items.filter((it) => {
+      if (!it || seen.has(it.videoId)) return false;
+      seen.add(it.videoId);
+      return true;
+    });
+  }
+
+  function renderSkeletonFeed(count = 6) {
+    els.videoGrid.innerHTML = '';
+    els.feedLoadMoreWrap.classList.add('hidden');
+    for (let i = 0; i < count; i++) {
+      const sk = document.createElement('div');
+      sk.className = 'skeleton-card';
+      sk.innerHTML = '<div class="skeleton-thumb"></div><div class="skeleton-line"></div><div class="skeleton-line short"></div>';
+      els.videoGrid.appendChild(sk);
+    }
+  }
+
   async function loadFeed(category) {
+    if (feedAbortCtrl) feedAbortCtrl.abort();
+    feedAbortCtrl = new AbortController();
+    const signal = feedAbortCtrl.signal;
+
     state.category = category;
+    state.visibleCount = 12;
     document.querySelectorAll('.chip').forEach((c) => {
       c.classList.toggle('active', c.dataset.cat === category);
     });
-    els.feedStatus.textContent = 'Đang tải danh sách video...';
-    els.feedStatus.classList.remove('hidden');
+    els.feedStatus.classList.add('hidden');
+    renderSkeletonFeed(6);
 
     try {
       let rawList = [];
       if (category === 'home') {
-        rawList = await apiGet('trending', { region: 'VN' });
+        rawList = await apiGet('trending', { region: 'VN' }, signal);
       } else if (category === 'music') {
-        rawList = await apiGet('trending', { region: 'VN', type: 'Music' });
+        rawList = await apiGet('trending', { region: 'VN', type: 'Music' }, signal);
       } else if (category === 'live') {
-        rawList = await apiGet('search', { q: 'trực tiếp việt nam', features: 'live' });
+        rawList = await apiGet('search', { q: 'trực tiếp việt nam', features: 'live' }, signal);
       } else if (category === 'karaoke') {
-        rawList = await apiGet('search', { q: 'karaoke beat chuẩn' });
+        rawList = await apiGet('search', { q: 'karaoke beat chuẩn' }, signal);
       } else if (category === 'nhactre') {
-        rawList = await apiGet('search', { q: 'nhạc trẻ mới nhất' });
+        rawList = await apiGet('search', { q: 'nhạc trẻ mới nhất' }, signal);
       } else if (category === 'bolero') {
-        rawList = await apiGet('search', { q: 'bolero trữ tình' });
+        rawList = await apiGet('search', { q: 'bolero trữ tình' }, signal);
       }
-      const items = (Array.isArray(rawList) ? rawList : [])
-        .map(normalizeItem)
-        .filter(Boolean)
-        .slice(0, 30);
+      const items = dedupeItems((Array.isArray(rawList) ? rawList : []).map(normalizeItem).filter(Boolean));
 
       if (items.length > 0) {
+        state.feedItems = items;
         els.feedStatus.classList.add('hidden');
-        renderVideoFeed(items);
+        renderVideoFeed();
         return;
       }
       throw new Error('Empty feed');
-    } catch (_) {
-      const filtered = category === 'live'
-        ? FALLBACK_FEED.filter((x) => x.isLive)
-        : FALLBACK_FEED;
-      els.feedStatus.textContent = 'Đang hiển thị gợi ý nhanh (bạn có thể bấm 🔍 tìm bất kỳ bài nào hoặc dán link YouTube).';
-      renderVideoFeed(filtered);
+    } catch (err) {
+      if (err.name === 'AbortError') return;
+      state.feedItems = category === 'live' ? FALLBACK_FEED.filter((x) => x.isLive) : FALLBACK_FEED;
+      els.feedStatus.textContent = 'Đang hiển thị gợi ý nhanh (bấm 🔍 tìm bất kỳ bài nào hoặc dán link YouTube).';
+      els.feedStatus.classList.remove('hidden');
+      renderVideoFeed();
     }
   }
 
@@ -287,20 +398,32 @@
       return;
     }
 
-    els.feedStatus.textContent = `Đang tìm "${q}"...`;
-    els.feedStatus.classList.remove('hidden');
+    if (feedAbortCtrl) feedAbortCtrl.abort();
+    feedAbortCtrl = new AbortController();
+    const signal = feedAbortCtrl.signal;
+
+    state.visibleCount = 12;
+    els.feedStatus.classList.add('hidden');
+    renderSkeletonFeed(6);
+
     try {
-      const res = await apiGet('search', { q });
-      const items = (Array.isArray(res) ? res : []).map(normalizeItem).filter(Boolean).slice(0, 30);
+      const res = await apiGet('search', { q }, signal);
+      const items = dedupeItems((Array.isArray(res) ? res : []).map(normalizeItem).filter(Boolean));
+      state.feedItems = items;
       if (items.length) {
         els.feedStatus.classList.add('hidden');
-        renderVideoFeed(items);
+        renderVideoFeed();
       } else {
         els.feedStatus.textContent = `Không tìm thấy kết quả cho "${q}".`;
-        renderVideoFeed([]);
+        els.feedStatus.classList.remove('hidden');
+        renderVideoFeed();
       }
-    } catch (_) {
+    } catch (err) {
+      if (err.name === 'AbortError') return;
+      state.feedItems = [];
       els.feedStatus.textContent = `Tạm chưa tải được tìm kiếm cho "${q}". Hãy thử dán trực tiếp link video YouTube vào ô tìm kiếm.`;
+      els.feedStatus.classList.remove('hidden');
+      renderVideoFeed();
     }
   }
 
@@ -323,15 +446,16 @@
     return null;
   }
 
-  function renderVideoFeed(items) {
+  function renderVideoFeed() {
     els.videoGrid.innerHTML = '';
-    items.forEach((item) => {
+    const slice = state.feedItems.slice(0, state.visibleCount);
+    slice.forEach((item) => {
       const card = document.createElement('article');
       card.className = 'video-card';
       const badge = item.isLive
         ? '<span class="badge-live">TRỰC TIẾP</span>'
         : (item.lengthSeconds > 0 ? `<span class="badge-duration">${formatDuration(item.lengthSeconds)}</span>` : '');
-      const subParts = [item.author, item.viewText].filter(Boolean).join(' · ');
+      const subParts = [item.author, item.viewText, item.publishedText].filter(Boolean).join(' · ');
       card.innerHTML = `
         <div class="thumb-wrap">
           <img loading="lazy" src="https://i.ytimg.com/vi/${item.videoId}/hqdefault.jpg" alt="" />
@@ -347,9 +471,49 @@
       card.addEventListener('click', () => playYouTubeVideo(item));
       els.videoGrid.appendChild(card);
     });
+    els.feedLoadMoreWrap.classList.toggle('hidden', state.visibleCount >= state.feedItems.length);
   }
 
-  // ---- YouTube IFrame Player API ----
+  // ---- Video Player Lifecycle & Recovery ----
+  function setBuffering(show) {
+    els.playerBuffering.classList.toggle('hidden', !show);
+  }
+
+  function showPlayerError(msg, videoId) {
+    setBuffering(false);
+    els.playerErrorMsg.textContent = msg;
+    els.openYtFallbackLink.href = videoId ? `https://m.youtube.com/watch?v=${encodeURIComponent(videoId)}` : 'https://m.youtube.com';
+    els.playerErrorOverlay.classList.remove('hidden');
+  }
+
+  function clearPlayerOverlays() {
+    setBuffering(false);
+    els.playerErrorOverlay.classList.add('hidden');
+  }
+
+  function saveResumePosition(videoId, sec) {
+    if (!videoId || state.currentVideo?.isLive) return;
+    if (!Number.isFinite(sec) || sec < 5) return;
+    try { localStorage.setItem(`thotube_resume_${videoId}`, String(Math.floor(sec))); } catch (_) {}
+  }
+
+  function getResumePosition(videoId) {
+    if (!videoId) return 0;
+    try { return Math.max(0, Number(localStorage.getItem(`thotube_resume_${videoId}`) || 0)); } catch (_) { return 0; }
+  }
+
+  function startResumeTracker() {
+    clearInterval(resumeTimer);
+    resumeTimer = setInterval(() => {
+      if (state.playerMode === 'yt' && state.currentVideo?.videoId && !state.currentVideo.isLive) {
+        try {
+          const t = state.ytPlayer?.getCurrentTime?.();
+          saveResumePosition(state.currentVideo.videoId, t);
+        } catch (_) {}
+      }
+    }, 5000);
+  }
+
   function ensureYtApiLoaded() {
     if (window.YT && window.YT.Player) {
       state.ytReady = true;
@@ -371,13 +535,16 @@
   }
 
   function mountYtPlayer(videoId) {
+    clearPlayerOverlays();
+    setBuffering(true);
     if (!window.YT || !window.YT.Player) {
       state.pendingYtId = videoId;
       ensureYtApiLoaded();
       return;
     }
+    const startSec = state.currentVideo?.isLive ? 0 : getResumePosition(videoId);
     if (state.ytPlayer && typeof state.ytPlayer.loadVideoById === 'function') {
-      state.ytPlayer.loadVideoById(videoId);
+      state.ytPlayer.loadVideoById({ videoId, startSeconds: startSec });
       try { state.ytPlayer.setPlaybackRate(state.speed); } catch (_) {}
       return;
     }
@@ -389,64 +556,96 @@
         fs: 0,
         rel: 0,
         modestbranding: 1,
+        start: startSec || undefined,
         hl: 'vi'
       },
       events: {
         onReady: (e) => {
+          setBuffering(false);
           try {
             e.target.setPlaybackRate(state.speed);
             e.target.playVideo();
           } catch (_) {}
         },
         onStateChange: (e) => {
-          // If YouTube reports live duration/title dynamically, update meta if missing
+          const st = e.data;
+          setBuffering(st === 3); // BUFFERING
+          if (st === 1) {
+            els.playerErrorOverlay.classList.add('hidden');
+            startResumeTracker();
+          }
           try {
             const data = e.target.getVideoData?.();
             if (data && data.title && state.currentVideo && state.currentVideo.title.startsWith('Video YouTube')) {
               state.currentVideo.title = data.title;
               els.watchTitle.textContent = data.title;
+              els.miniPlayerTitle.textContent = data.title;
             }
           } catch (_) {}
+        },
+        onError: (e) => {
+          const code = e?.data;
+          const msg = (code === 101 || code === 150)
+            ? 'Chủ kênh không cho phép nhúng video này ngoài YouTube.'
+            : 'Không thể phát video lúc này. Hãy thử lại hoặc mở trực tiếp trên YouTube.';
+          showPlayerError(msg, videoId);
         }
       }
     });
   }
 
-  function playYouTubeVideo(item) {
-    state.currentVideo = item;
-    state.playerMode = 'yt';
-    stopNativeVideo();
-    els.ytPlayerMount.classList.remove('hidden');
-    els.nativeVideoPlayer.classList.add('hidden');
-
-    els.watchSection.classList.remove('hidden');
-    document.body.classList.add('watching');
-    els.watchTitle.textContent = item.title;
-    els.watchSubline.textContent = item.author || 'YouTube Player (Tho Tube PWA)';
-
-    mountYtPlayer(item.videoId);
-
-    // Live chat auto handling
-    if (item.isLive) {
-      openLiveChat(item.videoId);
-    } else {
-      closeLiveChat();
-    }
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  }
-
-  // ---- Native Audio/Video File Playback + Full WebAudio DSP ----
   function stopNativeVideo() {
     try {
       els.nativeVideoPlayer.pause();
       els.nativeVideoPlayer.removeAttribute('src');
       els.nativeVideoPlayer.load();
     } catch (_) {}
+    if (state.activeBlobUrl) {
+      try { URL.revokeObjectURL(state.activeBlobUrl); } catch (_) {}
+      state.activeBlobUrl = null;
+    }
+  }
+
+  function playYouTubeVideo(item) {
+    state.savedScrollY = els.mainContent.scrollTop;
+    state.currentVideo = item;
+    state.playerMode = 'yt';
+    state.isMinimized = false;
+    stopNativeVideo();
+
+    els.playerStage.dataset.aspect = '16:9';
+    els.ytPlayerMount.classList.remove('hidden');
+    els.nativeVideoPlayer.classList.add('hidden');
+    els.watchPipBtn.classList.add('hidden');
+    els.miniPlayerBar.classList.add('hidden');
+
+    els.watchSection.classList.remove('hidden');
+    document.body.classList.add('watching');
+    els.watchTitle.textContent = item.title;
+    els.watchSubline.textContent = item.author || 'YouTube Player (Tho Tube PWA)';
+    els.miniPlayerTitle.textContent = item.title;
+    els.miniPlayerSub.textContent = item.author || 'Tho Tube';
+    els.miniPlayerThumb.src = `https://i.ytimg.com/vi/${item.videoId}/mqdefault.jpg`;
+
+    mountYtPlayer(item.videoId);
+
+    if (item.isLive) {
+      openLiveChat(item.videoId);
+    } else {
+      closeLiveChat();
+    }
+    try { history.pushState({ watch: item.videoId }, ''); } catch (_) {}
+    els.mainContent.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
   function playLocalFile(file) {
     if (!file) return;
+    stopNativeVideo();
+    try { state.ytPlayer?.pauseVideo?.(); } catch (_) {}
+    clearInterval(resumeTimer);
+
     const url = URL.createObjectURL(file);
+    state.activeBlobUrl = url;
     state.currentVideo = {
       videoId: null,
       title: file.name.replace(/\.[^.]+$/, ''),
@@ -455,15 +654,21 @@
       localUrl: url
     };
     state.playerMode = 'native';
-    try { state.ytPlayer?.pauseVideo?.(); } catch (_) {}
+    state.isMinimized = false;
+
     els.ytPlayerMount.classList.add('hidden');
     els.nativeVideoPlayer.classList.remove('hidden');
+    els.watchPipBtn.classList.toggle('hidden', !document.pictureInPictureEnabled);
+    els.miniPlayerBar.classList.add('hidden');
     closeLiveChat();
+    clearPlayerOverlays();
 
     els.watchSection.classList.remove('hidden');
     document.body.classList.add('watching');
     els.watchTitle.textContent = state.currentVideo.title;
     els.watchSubline.textContent = state.currentVideo.author;
+    els.miniPlayerTitle.textContent = state.currentVideo.title;
+    els.miniPlayerSub.textContent = 'Nhạc Tệp iPhone';
 
     els.nativeVideoPlayer.src = url;
     els.nativeVideoPlayer.playbackRate = state.speed;
@@ -473,6 +678,54 @@
     showToast('Đang phát tệp cục bộ với WebAudio EQ & Tắt giọng hát');
   }
 
+  function minimizePlayer() {
+    if (!state.currentVideo) return;
+    state.isMinimized = true;
+    exitInAppFullscreen();
+    els.watchSection.classList.add('hidden');
+    els.miniPlayerBar.classList.remove('hidden');
+    document.body.classList.remove('watching');
+    els.mainContent.scrollTop = state.savedScrollY;
+  }
+
+  function restorePlayer() {
+    if (!state.currentVideo) return;
+    state.isMinimized = false;
+    els.miniPlayerBar.classList.add('hidden');
+    els.watchSection.classList.remove('hidden');
+    document.body.classList.add('watching');
+    els.mainContent.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  function closePlayer() {
+    clearInterval(resumeTimer);
+    try { state.ytPlayer?.stopVideo?.(); } catch (_) {}
+    stopNativeVideo();
+    closeLiveChat();
+    clearPlayerOverlays();
+    exitInAppFullscreen();
+    state.currentVideo = null;
+    state.playerMode = 'none';
+    state.isMinimized = false;
+    els.watchSection.classList.add('hidden');
+    els.miniPlayerBar.classList.add('hidden');
+    document.body.classList.remove('watching');
+    els.mainContent.scrollTop = state.savedScrollY;
+  }
+
+  function toggleInAppFullscreen() {
+    state.inAppFullscreen = !state.inAppFullscreen;
+    document.body.classList.toggle('in-app-fullscreen', state.inAppFullscreen);
+    els.watchFullscreenBtn.textContent = state.inAppFullscreen ? '✕ Thoát toàn màn hình' : '⛶ Toàn màn hình';
+  }
+
+  function exitInAppFullscreen() {
+    state.inAppFullscreen = false;
+    document.body.classList.remove('in-app-fullscreen');
+    els.watchFullscreenBtn.textContent = '⛶ Toàn màn hình';
+  }
+
+  // ---- WebAudio DSP ----
   function setupWebAudioForNativePlayer() {
     const el = els.nativeVideoPlayer;
     if (audioGraph.wiredEl === el && audioGraph.ctx) {
@@ -493,9 +746,7 @@
         f.gain.value = state.eqBands[idx] || 0;
         return f;
       });
-      for (let i = 0; i < filters.length - 1; i++) {
-        filters[i].connect(filters[i + 1]);
-      }
+      for (let i = 0; i < filters.length - 1; i++) filters[i].connect(filters[i + 1]);
       src.connect(filters[0]);
 
       const dryGain = ctx.createGain();
@@ -545,9 +796,7 @@
   function applyDspToGraph() {
     if (!audioGraph.ctx) return;
     audioGraph.ctx.resume?.();
-    audioGraph.filters.forEach((f, idx) => {
-      f.gain.value = state.eqBands[idx] || 0;
-    });
+    audioGraph.filters.forEach((f, idx) => { f.gain.value = state.eqBands[idx] || 0; });
     if (audioGraph.dryGain && audioGraph.wetGain) {
       audioGraph.dryGain.gain.value = state.vocalSuppress ? 0 : 1;
       audioGraph.wetGain.gain.value = state.vocalSuppress ? 1 : 0;
@@ -618,7 +867,7 @@
     els.dualResults.innerHTML = '<div style="font-size:12px;color:var(--muted);padding:6px 0;">Đang tìm...</div>';
     try {
       const list = await apiGet('search', { q });
-      const items = (Array.isArray(list) ? list : []).map(normalizeItem).filter(Boolean).slice(0, 12);
+      const items = dedupeItems((Array.isArray(list) ? list : []).map(normalizeItem).filter(Boolean)).slice(0, 12);
       els.dualResults.innerHTML = '';
       items.forEach((it) => {
         const row = document.createElement('div');
@@ -661,7 +910,7 @@
     showToast('Đã lưu vào danh sách phát');
   }
 
-  // ---- Lyrics (lrclib.net) ----
+  // ---- Lyrics ----
   async function fetchLyrics(rawQuery) {
     const q = (rawQuery || '')
       .replace(/\b(karaoke|beat|nhạc sống|tone nam|tone nữ|lyric|official|mv)\b/gi, '')
@@ -695,12 +944,6 @@
     els.subModalBody.innerHTML = html;
     els.subModal.classList.remove('hidden');
     onMount?.();
-  }
-
-  function closeAllModals() {
-    els.functionsModal.classList.add('hidden');
-    els.donateModal.classList.add('hidden');
-    els.subModal.classList.add('hidden');
   }
 
   function handleFunctionAction(fn) {
@@ -877,7 +1120,7 @@
         els.tileVocal.classList.toggle('highlight', state.vocalSuppress);
         applyDspToGraph();
         if (state.playerMode === 'yt') {
-          showToast('Tắt giọng chỉ chạy trên Nhạc Tệp iPhone hoặc luồng Worker (YouTube iframe bị Safari khóa audio)');
+          showToast('Tắt giọng chỉ chạy trên Nhạc Tệp iPhone hoặc luồng Worker');
         } else {
           showToast(state.vocalSuppress ? 'Đã bật tách/giảm giọng hát' : 'Đã tắt tách giọng hát');
         }
@@ -947,14 +1190,14 @@
   }
 
   function openSettingsModal() {
-    openSubModal('Cài đặt & Hướng dẫn iPhone', `
+    openSubModal(`Cài đặt · Tho Tube v${APP_VERSION}`, `
       <div style="font-size:12.5px;line-height:1.5;color:#d1d5db;">
         <b>1. Cài làm app chính thức trên iPhone (không cần máy tính, không hết hạn 7 ngày):</b><br/>
         Mở link Tho Tube PWA bằng <b>Safari</b> → bấm nút <b>Chia sẻ (□↑)</b> → chọn <b>Thêm vào Màn hình chính</b>.
       </div>
       <div style="font-size:12.5px;color:#d1d5db;margin-top:4px;">
         <b>2. Cloudflare Worker API (tùy chọn):</b><br/>
-        Nếu muốn tốc độ tìm kiếm ổn định riêng, dán URL Worker tại đây:
+        Dán URL Worker riêng nếu muốn tìm kiếm ổn định không phụ thuộc server công cộng:
       </div>
       <input id="workerUrlInput" class="sub-input" type="url" value="${escapeHtml(state.workerUrl)}" placeholder="https://thotube-api.ten-ban.workers.dev" />
       <div class="ctrl-row">
@@ -988,6 +1231,15 @@
 
   // ---- Event Wiring ----
   function wireEvents() {
+    els.applyUpdateBtn.onclick = () => {
+      if (state.waitingWorker) {
+        state.waitingWorker.postMessage({ type: 'SKIP_WAITING' });
+      } else {
+        window.location.reload();
+      }
+    };
+    els.dismissUpdateBtn.onclick = () => els.updateBanner.classList.add('hidden');
+
     els.dismissInstallBanner.onclick = () => {
       localStorage.setItem('thotube_install_dismissed', '1');
       els.iosInstallBanner.classList.add('hidden');
@@ -995,8 +1247,9 @@
 
     els.brandHomeBtn.onclick = () => {
       els.searchBarWrap.classList.add('hidden');
+      if (state.currentVideo && !state.isMinimized) minimizePlayer();
       loadFeed('home');
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      els.mainContent.scrollTo({ top: 0, behavior: 'smooth' });
     };
 
     els.toggleSearchBtn.onclick = () => {
@@ -1025,13 +1278,53 @@
       chip.onclick = () => loadFeed(chip.dataset.cat);
     });
 
-    els.closeWatchBtn.onclick = () => {
-      try { state.ytPlayer?.pauseVideo?.(); } catch (_) {}
-      stopNativeVideo();
-      closeLiveChat();
-      els.watchSection.classList.add('hidden');
-      document.body.classList.remove('watching');
+    els.loadMoreBtn.onclick = () => {
+      state.visibleCount += 12;
+      renderVideoFeed();
     };
+
+    els.retryPlayerBtn.onclick = () => {
+      if (state.currentVideo?.videoId) {
+        mountYtPlayer(state.currentVideo.videoId);
+      }
+    };
+
+    els.minimizeWatchBtn.onclick = minimizePlayer;
+    els.closeWatchBtn.onclick = closePlayer;
+    els.miniPlayerInfo.onclick = restorePlayer;
+    els.miniCloseBtn.onclick = closePlayer;
+    els.miniPlayPauseBtn.onclick = () => {
+      if (state.playerMode === 'yt' && state.ytPlayer) {
+        try {
+          const st = state.ytPlayer.getPlayerState();
+          if (st === 1) state.ytPlayer.pauseVideo();
+          else state.ytPlayer.playVideo();
+        } catch (_) {}
+      } else if (state.playerMode === 'native') {
+        if (els.nativeVideoPlayer.paused) els.nativeVideoPlayer.play();
+        else els.nativeVideoPlayer.pause();
+      }
+    };
+
+    els.watchFullscreenBtn.onclick = toggleInAppFullscreen;
+    els.watchPipBtn.onclick = async () => {
+      try {
+        if (document.pictureInPictureElement) await document.exitPictureInPicture();
+        else await els.nativeVideoPlayer.requestPictureInPicture();
+      } catch (_) {}
+    };
+
+    // Native video events: aspect ratio, buffering & errors
+    els.nativeVideoPlayer.addEventListener('loadedmetadata', () => {
+      const vw = els.nativeVideoPlayer.videoWidth;
+      const vh = els.nativeVideoPlayer.videoHeight;
+      if (vw && vh) {
+        els.playerStage.dataset.aspect = vh > vw ? '9:16' : (vw / vh < 1.5 ? '4:3' : '16:9');
+      }
+    });
+    els.nativeVideoPlayer.addEventListener('waiting', () => setBuffering(true));
+    els.nativeVideoPlayer.addEventListener('playing', () => setBuffering(false));
+    els.nativeVideoPlayer.addEventListener('error', () => showPlayerError('Không thể phát tệp này.', null));
 
     els.watchLiveChatBtn.onclick = () => {
       if (state.liveChatOpen && !state.liveChatCollapsed) {
@@ -1112,8 +1405,10 @@
         const tab = item.dataset.tab;
         document.querySelectorAll('.nav-item').forEach((n) => n.classList.toggle('active', n === item));
         if (tab === 'home') {
+          if (state.currentVideo && !state.isMinimized) minimizePlayer();
           loadFeed('home');
         } else if (tab === 'live') {
+          if (state.currentVideo && !state.isMinimized) minimizePlayer();
           loadFeed('live');
         } else if (tab === 'playlist') {
           handleFunctionAction('playlist');
@@ -1123,7 +1418,20 @@
       };
     });
 
-    // Long-press child lock unlock (1.5s)
+    window.addEventListener('popstate', () => {
+      if (state.inAppFullscreen) {
+        exitInAppFullscreen();
+      } else if (!els.functionsModal.classList.contains('hidden')) {
+        els.functionsModal.classList.add('hidden');
+      } else if (!els.subModal.classList.contains('hidden')) {
+        els.subModal.classList.add('hidden');
+      } else if (!els.donateModal.classList.contains('hidden')) {
+        els.donateModal.classList.add('hidden');
+      } else if (state.currentVideo && !state.isMinimized) {
+        minimizePlayer();
+      }
+    });
+
     let holdTimer = null;
     const startHold = () => {
       clearTimeout(holdTimer);
@@ -1147,6 +1455,8 @@
   }
 
   // ---- Init ----
+  initServiceWorker();
+  initNetworkStatus();
   applyTheme(state.theme);
   checkIosInstallBanner();
   wireEvents();

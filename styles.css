@@ -961,6 +961,244 @@ html, body {
   }
 }
 
+/* V2.0: Status Banners, Player Overlays, Skeleton, Mini Player & 44px Touch Targets */
+.status-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px;
+  font-size: 12.5px;
+  line-height: 1.35;
+  z-index: 35;
+}
+.status-banner.offline {
+  background: rgba(245, 158, 11, 0.16);
+  border-bottom: 1px solid rgba(245, 158, 11, 0.4);
+  color: #fde68a;
+}
+.status-banner.update {
+  background: rgba(37, 99, 235, 0.22);
+  border-bottom: 1px solid rgba(96, 165, 250, 0.45);
+}
+.banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.btn-primary-xs {
+  border: 0;
+  border-radius: 10px;
+  padding: 7px 12px;
+  min-height: 36px;
+  background: #ef4444;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+/* Touch targets >= 44x44 CSS px */
+.icon-btn,
+.icon-btn-sm,
+.chat-hdr-btn,
+.glass-icon-btn {
+  min-width: 44px;
+  min-height: 44px;
+}
+.pill-btn-sm,
+.action-pill,
+.live-chat-trigger,
+.chip {
+  min-height: 40px;
+}
+.floating-menu-btn {
+  width: 44px;
+  height: 44px;
+}
+
+.watch-top-btns {
+  display: flex;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+/* Aspect-ratio aware player stage */
+.player-stage[data-aspect="9:16"] {
+  aspect-ratio: 9 / 16;
+  max-height: 68dvh;
+  margin: 0 auto;
+}
+.player-stage[data-aspect="4:3"] {
+  aspect-ratio: 4 / 3;
+}
+#nativeVideoPlayer {
+  object-fit: contain;
+  background: #000;
+}
+
+/* Buffering & Error Overlays */
+.player-overlay {
+  position: absolute;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.72);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 16px;
+  text-align: center;
+  color: #fff;
+  font-size: 13px;
+  z-index: 10;
+}
+.spinner {
+  width: 28px;
+  height: 28px;
+  border: 3px solid rgba(255, 255, 255, 0.25);
+  border-top-color: #ef4444;
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
+.player-error-actions {
+  display: flex;
+  gap: 8px;
+}
+
+/* Skeleton Loading Cards */
+.skeleton-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.skeleton-thumb {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  background: linear-gradient(90deg, var(--surface) 25%, var(--surface-2) 50%, var(--surface) 75%);
+  background-size: 200% 100%;
+  animation: shimmer 1.3s infinite;
+}
+.skeleton-line {
+  height: 14px;
+  margin: 0 12px;
+  border-radius: 6px;
+  background: var(--surface-2);
+}
+.skeleton-line.short {
+  width: 60%;
+  height: 11px;
+  margin-bottom: 8px;
+}
+@keyframes shimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+
+.feed-load-more {
+  display: flex;
+  justify-content: center;
+  padding: 8px 12px 24px;
+}
+
+/* Mini Player Bar */
+.mini-player-bar {
+  position: fixed;
+  left: 10px;
+  right: 64px;
+  bottom: calc(56px + var(--bot-safe));
+  height: 54px;
+  padding: 6px 8px;
+  border-radius: 14px;
+  background: rgba(24, 24, 24, 0.92);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  backdrop-filter: blur(18px) saturate(180%);
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  z-index: 29;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+}
+.mini-player-info {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+  cursor: pointer;
+}
+.mini-player-info img {
+  width: 56px;
+  height: 38px;
+  border-radius: 8px;
+  object-fit: cover;
+  flex-shrink: 0;
+}
+.mini-player-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.mini-player-text strong {
+  font-size: 12.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mini-player-text span {
+  font-size: 11px;
+  color: #aaa;
+}
+.mini-player-actions {
+  display: flex;
+  gap: 4px;
+}
+.mini-btn {
+  width: 44px;
+  height: 44px;
+  border: 0;
+  background: transparent;
+  color: #fff;
+  font-size: 16px;
+  cursor: pointer;
+}
+
+/* Explicit In-App Fullscreen (user-triggered) */
+body.in-app-fullscreen .top-bar,
+body.in-app-fullscreen .chips-bar,
+body.in-app-fullscreen .bottom-nav,
+body.in-app-fullscreen .install-banner,
+body.in-app-fullscreen .watch-meta,
+body.in-app-fullscreen .live-chat-panel,
+body.in-app-fullscreen .collapsed-chat-bar,
+body.in-app-fullscreen #feedSection,
+body.in-app-fullscreen #dualPane { display: none !important; }
+body.in-app-fullscreen .app-shell { padding-top: 0; }
+body.in-app-fullscreen .main-content { padding-bottom: 0; overflow: hidden; }
+body.in-app-fullscreen .player-sticky-wrap {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  background: #000;
+  padding: env(safe-area-inset-top, 0) env(safe-area-inset-right, 0) env(safe-area-inset-bottom, 0) env(safe-area-inset-left, 0);
+}
+body.in-app-fullscreen .player-stage {
+  width: 100%;
+  height: 100%;
+  aspect-ratio: auto !important;
+  max-height: none !important;
+}
+body.in-app-fullscreen .floating-menu-btn {
+  bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+  right: calc(16px + env(safe-area-inset-right, 0px));
+  opacity: 0.65;
+}
+
 /* Toast */
 .toast {
   position: fixed;

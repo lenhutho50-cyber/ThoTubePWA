@@ -2,7 +2,7 @@
 <html lang="vi" data-theme="dark">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="theme-color" content="#0f0f0f" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
@@ -11,10 +11,24 @@
   <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon.png" />
   <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
-  <link rel="stylesheet" href="./styles.css" />
+  <link rel="stylesheet" href="./styles.css?v=2.0.0" />
 </head>
 <body>
   <div id="app" class="app-shell">
+    <!-- Offline Status Banner -->
+    <div id="offlineBanner" class="status-banner offline hidden" role="status" aria-live="polite">
+      <span>⚠️ Đang mất kết nối mạng. Một số tính năng trực tuyến tạm thời không khả dụng.</span>
+    </div>
+
+    <!-- PWA Update Available Banner -->
+    <div id="updateBanner" class="status-banner update hidden" role="region" aria-label="Cập nhật phiên bản">
+      <span>✨ Đã có phiên bản mới <strong>Tho Tube v2.0.0</strong></span>
+      <div class="banner-actions">
+        <button id="applyUpdateBtn" class="btn-primary-xs" type="button">Cập nhật</button>
+        <button id="dismissUpdateBtn" class="icon-btn-sm" type="button" aria-label="Để sau">✕</button>
+      </div>
+    </div>
+
     <!-- iOS Safari Install Prompt Banner (hidden in standalone mode) -->
     <div id="iosInstallBanner" class="install-banner hidden" role="region" aria-label="Cài đặt lên màn hình chính">
       <div class="install-banner-text">
@@ -66,16 +80,32 @@
       <!-- Watch Player View -->
       <section id="watchSection" class="watch-section hidden">
         <div class="player-sticky-wrap">
-          <div id="playerStage" class="player-stage">
+          <div id="playerStage" class="player-stage" data-aspect="16:9">
             <div id="ytPlayerMount" class="player-layer"></div>
             <video id="nativeVideoPlayer" class="player-layer hidden" playsinline webkit-playsinline controls></video>
+
+            <!-- Buffering & Error Overlays -->
+            <div id="playerBuffering" class="player-overlay hidden" aria-live="polite">
+              <div class="spinner"></div>
+              <span>Đang tải luồng phát...</span>
+            </div>
+            <div id="playerErrorOverlay" class="player-overlay error hidden" role="alert">
+              <p id="playerErrorMsg">Không thể phát video này.</p>
+              <div class="player-error-actions">
+                <button id="retryPlayerBtn" class="btn-primary-sm" type="button">Thử lại</button>
+                <a id="openYtFallbackLink" href="#" target="_blank" rel="noopener" class="btn-glass-sm">Mở trên YouTube</a>
+              </div>
+            </div>
           </div>
         </div>
 
         <div class="watch-meta">
           <div class="watch-title-row">
             <h1 id="watchTitle" class="watch-title">Đang phát...</h1>
-            <button id="closeWatchBtn" class="pill-btn-sm" type="button">Thu gọn</button>
+            <div class="watch-top-btns">
+              <button id="minimizeWatchBtn" class="pill-btn-sm" type="button" title="Thu nhỏ thành Mini Player">Thu nhỏ</button>
+              <button id="closeWatchBtn" class="pill-btn-sm danger" type="button" title="Đóng trình phát">Đóng</button>
+            </div>
           </div>
           <div id="watchSubline" class="watch-subline">Tho Tube</div>
 
@@ -84,6 +114,8 @@
               <span class="live-dot"></span>
               <span id="watchLiveChatLabel">Thanh chat trực tiếp</span>
             </button>
+            <button id="watchFullscreenBtn" class="action-pill" type="button">⛶ Toàn màn hình</button>
+            <button id="watchPipBtn" class="action-pill hidden" type="button">⧉ PiP</button>
             <button id="watchSavePlaylistBtn" class="action-pill" type="button">+ Lưu bài</button>
             <button id="watchLyricsBtn" class="action-pill" type="button">Lời bài hát</button>
             <button id="watchDualBtn" class="action-pill" type="button">2 màn hình</button>
@@ -98,8 +130,8 @@
               <span>Trò chuyện trực tiếp</span>
             </div>
             <div class="live-chat-header-actions">
-              <button id="reloadLiveChatBtn" class="chat-hdr-btn" type="button" title="Tải lại">↻</button>
-              <button id="collapseLiveChatBtn" class="chat-hdr-btn" type="button" title="Thu gọn">⌄</button>
+              <button id="reloadLiveChatBtn" class="chat-hdr-btn" type="button" aria-label="Tải lại chat">↻</button>
+              <button id="collapseLiveChatBtn" class="chat-hdr-btn" type="button" aria-label="Thu gọn chat">⌄</button>
             </div>
           </div>
           <div id="liveChatBody" class="live-chat-body">
@@ -116,6 +148,9 @@
       <section id="feedSection" class="feed-section">
         <div id="feedStatus" class="feed-status hidden"></div>
         <div id="videoGrid" class="video-grid"></div>
+        <div id="feedLoadMoreWrap" class="feed-load-more hidden">
+          <button id="loadMoreBtn" class="btn-glass-sm" type="button">Tải thêm video</button>
+        </div>
       </section>
 
       <!-- Dual Screen Bottom Selector Pane -->
@@ -134,7 +169,22 @@
       </section>
     </main>
 
-    <!-- Bottom Collapsed Live Chat Bar (when user collapses chat during watch) -->
+    <!-- Mini Player Bar (when watch is minimized) -->
+    <div id="miniPlayerBar" class="mini-player-bar hidden" role="region" aria-label="Trình phát thu nhỏ">
+      <div id="miniPlayerInfo" class="mini-player-info">
+        <img id="miniPlayerThumb" src="./icons/icon-192.png" alt="" />
+        <div class="mini-player-text">
+          <strong id="miniPlayerTitle">Đang phát</strong>
+          <span id="miniPlayerSub">Tho Tube</span>
+        </div>
+      </div>
+      <div class="mini-player-actions">
+        <button id="miniPlayPauseBtn" class="mini-btn" type="button" aria-label="Phát hoặc tạm dừng">⏯</button>
+        <button id="miniCloseBtn" class="mini-btn" type="button" aria-label="Đóng trình phát">✕</button>
+      </div>
+    </div>
+
+    <!-- Bottom Collapsed Live Chat Bar -->
     <button id="collapsedLiveChatBar" class="collapsed-chat-bar hidden" type="button">
       <span class="live-chat-header-left"><span class="live-dot"></span><span>Thanh chat trực tiếp</span></span>
       <span class="expand-label">Mở rộng ⌃</span>
@@ -165,7 +215,7 @@
       </button>
     </nav>
 
-    <!-- 13-Function Glassmorphism Sheet (Matches KaraTool & Android ThoTube) -->
+    <!-- 13-Function Glassmorphism Sheet -->
     <div id="functionsModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
       <div class="glass-panel functions-sheet">
         <div class="sheet-header">
@@ -236,17 +286,17 @@
 
         <div class="sheet-footer">
           <button id="openDonateFromSheet" class="sheet-footer-btn" type="button">ỦNG HỘ TÁC GIẢ</button>
-          <button id="openSettingsFromSheet" class="sheet-footer-btn" type="button">Cài đặt &amp; Hướng dẫn</button>
+          <button id="openSettingsFromSheet" class="sheet-footer-btn" type="button">Cài đặt · v2.0.0</button>
         </div>
       </div>
     </div>
 
-    <!-- Donate Modal (Matches Image 2 & Image 3 VietQR) -->
+    <!-- Donate Modal -->
     <div id="donateModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
       <div class="glass-panel donate-sheet">
         <div class="sheet-header">
           <h2>Ủng hộ tác giả</h2>
-          <button id="closeDonateBtn" class="glass-icon-btn" type="button">✕</button>
+          <button id="closeDonateBtn" class="glass-icon-btn" type="button" aria-label="Đóng">✕</button>
         </div>
         <p class="donate-sub">Cảm ơn bạn đã đồng hành! Ủng hộ hoàn toàn tự nguyện.</p>
         <div class="qr-card">
@@ -281,7 +331,7 @@
       <div class="glass-panel sub-sheet">
         <div class="sheet-header">
           <h2 id="subModalTitle">Tùy chỉnh</h2>
-          <button id="closeSubModalBtn" class="glass-icon-btn" type="button">✕</button>
+          <button id="closeSubModalBtn" class="glass-icon-btn" type="button" aria-label="Đóng">✕</button>
         </div>
         <div id="subModalBody" class="sub-modal-body"></div>
       </div>
@@ -301,6 +351,6 @@
     <div id="toast" class="toast hidden"></div>
   </div>
 
-  <script src="./app.js"></script>
+  <script src="./app.js?v=2.0.0"></script>
 </body>
 </html>

@@ -1,7 +1,8 @@
 {
+  "id": "./",
   "name": "Tho Tube",
   "short_name": "Tho Tube",
-  "description": "Tho Tube PWA - Xem video, Livestream có chat trực tiếp và hát Karaoke trên iPhone không cần chứng chỉ.",
+  "description": "Tho Tube PWA v2.0.0 - Xem video, Livestream có chat trực tiếp và hát Karaoke trên iPhone.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
@@ -21,7 +22,13 @@
       "src": "./icons/icon-512.png",
       "sizes": "512x512",
       "type": "image/png",
-      "purpose": "any maskable"
+      "purpose": "any"
+    },
+    {
+      "src": "./icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
     }
   ]
 }
