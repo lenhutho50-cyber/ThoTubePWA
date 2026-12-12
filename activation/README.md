@@ -1,0 +1,32 @@
+# Tho Tube — Quản lý kích hoạt
+
+Cloudflare Worker kiểm tra cookie phiên trước khi cung cấp nội dung ứng dụng. D1 lưu mã và mã thông báo phiên dưới dạng SHA-256. Một mã chỉ cấp một phiên kích hoạt. Quyền dựa vào cookie của phiên PWA/trình duyệt. Safari không cung cấp mã nhận diện phần cứng cho PWA. Nếu người dùng xóa dữ liệu hoặc đổi máy, đặt lại ô của họ rồi gửi mã thay thế. App yêu cầu kết nối mạng để xác minh phiên.
+
+## Xem trạng thái 20 ô
+
+Từ thư mục repo, chạy Wrangler đã đăng nhập:
+
+    npx wrangler d1 execute thotube-activation-v1 --remote --config activation/wrangler.toml --command "SELECT slot, revoked, session_hash IS NOT NULL AS active, datetime(activated_at, 'unixepoch') AS activated_utc FROM activation_codes ORDER BY slot"
+
+## Thu hồi hoặc chuyển máy
+
+1. Xác định số ô, ví dụ 7.
+2. Thu hồi và vô hiệu hóa phiên hiện tại hoặc đặt lại để sinh mã thay thế.
+
+       node activation/codes.mjs revoke 7 ../revoke-07.sql
+       node activation/codes.mjs reset 7 ../new-code-07.txt ../reset-07.sql
+
+3. Chạy **một** tệp SQL tương ứng với thao tác đã chọn.
+
+       npx wrangler d1 execute thotube-activation-v1 --remote --config activation/wrangler.toml --file ../reset-07.sql
+
+4. Nếu đặt lại, gửi riêng nội dung tệp mã mới cho người dùng. Mã cũ và phiên cũ mất hiệu lực. Nếu thu hồi, không gửi mã mới.
+
+Giữ tệp mã riêng và để bên ngoài repository. Chỉ chạy lệnh trên máy đã đăng nhập Cloudflare được phân quyền.
+
+## Cập nhật Worker
+
+    node activation/prepare.mjs
+    npx wrangler deploy --config activation/wrangler.toml
+
+Các bản phát hành cửa vào GitHub Pages chỉ đóng gói trang chuyển tiếp và Service Worker thay thế. Khi mở link cũ, người dùng tới tên miền Worker. Nếu đã thêm icon từ bản công khai, nên thêm lại từ tên miền Worker trước khi dùng mã. Danh sách phát và thiết lập đã lưu trên tên miền cũ thuộc vùng lưu trữ riêng của trình duyệt.

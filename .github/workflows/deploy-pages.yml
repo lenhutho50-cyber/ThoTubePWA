@@ -27,10 +27,12 @@ jobs:
         uses: actions/configure-pages@v5
         with:
           enablement: true
+      - name: Build activation entry point
+        run: node activation/pages-redirect.mjs
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
         with:
-          path: '.'
+          path: .pages-release
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
