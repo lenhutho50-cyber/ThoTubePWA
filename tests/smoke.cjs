@@ -243,10 +243,14 @@ async function smoke(engine, url) {
     assert.deepEqual(violations, []);
     console.log(engine.name() + ': feed, cache, cancellation, playlist, donation, theme, live chat, local media, player, mini and fullscreen passed');
 
+    await page.locator('#closeDualPaneBtn').click();
     for (const [width, height] of [[320,568],[440,956]]) {
       await page.setViewportSize({width,height});
       await page.waitForFunction(() => document.documentElement.scrollWidth === innerWidth);
       if (await page.locator('#searchBarWrap').isVisible()) await page.locator('#toggleSearchBtn').click();
+      const nav = await page.locator('#bottomNav').boundingBox();
+      const tools = await page.locator('#floatingMenuBtn').boundingBox();
+      assert.ok(tools && nav && tools.y + tools.height <= nav.y + nav.height + 1);
       const logo = await page.locator('.premium-wordmark').boundingBox();
       assert.ok(logo && logo.x + logo.width < width);
       if (process.env.THOTUBE_SCREENSHOTS && engine === webkit) await page.screenshot({path:`../iphone-${width}.png`});

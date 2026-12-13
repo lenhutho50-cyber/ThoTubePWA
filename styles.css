@@ -1316,6 +1316,8 @@ html, body { overflow: hidden; }
 }
 .search-wrap { min-width: 0; }
 .search-wrap input { min-width: 0; font-size: 16px; }
+.bottom-nav { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.bottom-nav .nav-item { min-width: 0; font-size: clamp(9px, 2.75vw, 12px); white-space: nowrap; }
 .studio-icon { font-size: 22px; line-height: 21px; }
 .mini-player-bar {
   right: max(10px, var(--right-safe));
@@ -1330,8 +1332,9 @@ html, body { overflow: hidden; }
 .audio-studio .sub-sheet {
   width: min(100%, 560px);
   max-height: calc(100% - max(12px, var(--top-safe)));
-  overflow: auto;
-  overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
   color: #f5f5f7;
   background: var(--premium-surface);
   border: 1px solid var(--premium-border);
@@ -1339,6 +1342,8 @@ html, body { overflow: hidden; }
   padding: 0 max(16px, var(--right-safe)) max(16px, var(--bot-safe)) max(16px, var(--left-safe));
   animation: studio-enter var(--premium-motion) ease-out both;
 }
+.audio-studio .sheet-header, .audio-studio .studio-handle { flex-shrink: 0; }
+.audio-studio .sub-modal-body { min-height: 0; overflow: auto; overscroll-behavior: contain; }
 .audio-studio .studio-handle {
   display: grid;
   height: 28px;
