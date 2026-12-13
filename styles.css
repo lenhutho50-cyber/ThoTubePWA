@@ -1417,3 +1417,5 @@ html, body { overflow: hidden; }
   .top-bar:has(.search-wrap:not(.hidden)) .premium-wordmark { display: none; }
   .studio-band { grid-template-columns: 50px minmax(0, 1fr) 48px; gap: 6px; }
 }
+
+.approved-link { display: inline-flex; align-items: center; justify-content: center; text-decoration: none; }

@@ -22,8 +22,8 @@ const server = createServer(async (req, res) => {
   try {
     let body = await readFile(join(root, rel));
     // Emulate the next complete release on the same URL for the SW upgrade test.
-    if (version !== '3.0.3' && ['sw.js', 'app.js', 'index.html'].includes(rel)) {
-      body = body.toString('utf8').replaceAll('3.0.3', version);
+    if (version !== '3.0.5' && ['sw.js', 'app.js', 'index.html'].includes(rel)) {
+      body = body.toString('utf8').replaceAll('3.0.5', version);
     }
     res.writeHead(200, { 'Content-Type': mime[extname(rel)], 'Cache-Control': 'no-store', Connection: 'close' }).end(body);
   } catch (_) { res.writeHead(404).end(); }
@@ -75,7 +75,7 @@ function youtubeFixture() {
 const fixture = '(' + youtubeFixture.toString() + ')()';
 
 async function smoke(engine, url) {
-  version = '3.0.3';
+  version = '3.0.5';
   const browser = await engine.launch();
   try {
     const ctx = await browser.newContext({ ...devices['iPhone 15'], colorScheme: 'dark', serviceWorkers: 'block' });
@@ -186,6 +186,16 @@ async function smoke(engine, url) {
     await page.locator('#closeWatchBtn').click();
 
     await page.locator('#floatingMenuBtn').click();
+    await page.locator('[data-fn="download"]').click();
+    await page.locator('#approvedUrl').fill('https://m.youtube.com/watch?v=aaaaaaaaaaa');
+    assert.ok(await page.locator('#approvedOpen').isHidden());
+    await page.locator('#approvedUrl').fill('http://media.example.org/track.mp4');
+    assert.ok(await page.locator('#approvedOpen').isHidden());
+    await page.locator('#approvedUrl').fill('https://media.example.org/track.mp4');
+    assert.equal(await page.locator('#approvedOpen').getAttribute('href'), 'https://media.example.org/track.mp4');
+    await page.locator('#closeSubModalBtn').click();
+
+    await page.locator('#floatingMenuBtn').click();
     await page.locator('[data-fn="eq"]').click();
     const supportsDsp = await page.evaluate(() => Boolean(window.AudioContext || window.webkitAudioContext));
     await page.locator('#subModalTitle').getByText('Audio Studio').waitFor();
@@ -271,12 +281,12 @@ async function smoke(engine, url) {
     await swPage.goto(url, {waitUntil:'domcontentloaded'});
     await swPage.waitForFunction(() => !!navigator.serviceWorker.controller, null, { polling: 200 });
     assert.equal(swLoads, 1, 'first service worker install must not reload');
-    version = '3.0.4';
+    version = '3.0.6';
     await swPage.evaluate(async () => (await navigator.serviceWorker.getRegistration()).update());
     await swPage.locator('#updateBanner').waitFor();
     assert.equal(swLoads, 1, 'a pending update must not reload');
     await swPage.locator('#applyUpdateBtn').click();
-    await swPage.waitForFunction(() => !!document.querySelector('script[src*="3.0.4"]'));
+    await swPage.waitForFunction(() => !!document.querySelector('script[src*="3.0.6"]'));
     assert.equal(await swPage.locator('html').getAttribute('data-theme'), 'light');
     assert.equal(await swPage.evaluate(() => JSON.parse(localStorage.getItem('thotube_playlist')).length), 1);
     assert.equal(swLoads, 2, 'only explicit updates reload');
