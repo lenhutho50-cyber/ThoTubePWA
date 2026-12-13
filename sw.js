@@ -1,9 +1,10 @@
 const CACHE_PREFIX = 'thotube-pwa-';
-const VERSION = '3.0.1';
+const VERSION = '3.0.3';
 const CACHE_NAME = CACHE_PREFIX + 'v' + VERSION;
 const ROOT = new URL('./', self.registration.scope);
 const SHELL = [
   'index.html',
+  'fonts/oswald.woff2',
   'styles.css?v=' + VERSION,
   'app.js?v=' + VERSION,
   'manifest.webmanifest?v=2',
