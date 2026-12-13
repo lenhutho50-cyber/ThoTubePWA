@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = '3.0.5';
+  const APP_VERSION = '3.0.6';
   const VIDEO_ID = /^[A-Za-z0-9_-]{11}$/;
   const API_CACHE_MS = 120_000;
   const apiCache = new Map();
@@ -1654,7 +1654,124 @@
       else if (!document.body.classList.contains('force-landscape')) exitInAppFullscreen();
     });
     els.watchFullscreenBtn.onclick = () => enterInAppFullscreen();
-    els.watchRotateBtn.onclick = () => enterInAppFullscreen(true);
+    els.watchRotateBtn.onclick = () => {
+      if (matchMedia('(orientation: landscape)').matches) {
+        enterInAppFullscreen(false);
+        return;
+      }
+      enterInAppFullscreen(true);
+      try { screen.orientation?.lock?.('landscape').catch(() => {}); } catch (_) {}
+    };
+
+    // VisualViewport sync for iPhone Safari dynamic toolbar & orientation changes
+    let vpRaf = 0;
+    const syncViewportMetrics = () => {
+      cancelAnimationFrame(vpRaf);
+      vpRaf = requestAnimationFrame(() => {
+        const vv = window.visualViewport;
+        const w = vv ? vv.width : window.innerWidth;
+        const h = vv ? vv.height : window.innerHeight;
+        document.documentElement.style.setProperty('--vvw', `${Math.round(w)}px`);
+        document.documentElement.style.setProperty('--vvh', `${Math.round(h)}px`);
+        if (matchMedia('(orientation: landscape)').matches && document.body.classList.contains('force-landscape')) {
+          document.body.classList.remove('force-landscape');
+        }
+        applySavedFloatingPos();
+      });
+    };
+    window.visualViewport?.addEventListener('resize', syncViewportMetrics);
+    window.addEventListener('resize', syncViewportMetrics);
+    window.addEventListener('orientationchange', syncViewportMetrics);
+
+    // Aspect ratio mode toggle: FIT -> FILL -> ZOOM
+    const aspectModes = ['fit', 'fill', 'zoom'];
+    let aspectIdx = 0;
+    const aspectBtn = $('watchAspectModeBtn');
+    const applyAspectMode = (mode) => {
+      document.body.classList.remove('video-fit', 'video-fill', 'video-zoom');
+      document.body.classList.add(`video-${mode}`);
+      if (aspectBtn) aspectBtn.textContent = `Tỷ lệ: ${mode.toUpperCase()}`;
+    };
+    applyAspectMode('fit');
+    if (aspectBtn) {
+      aspectBtn.onclick = () => {
+        aspectIdx = (aspectIdx + 1) % aspectModes.length;
+        const mode = aspectModes[aspectIdx];
+        applyAspectMode(mode);
+        showToast(mode === 'fit' ? 'Hiển thị vừa khung (FIT)' : mode === 'fill' ? 'Lấp đầy màn hình (FILL)' : 'Phóng to (ZOOM)');
+      };
+    }
+
+    // Double-tap +-10s seek on native player
+    let lastTapTime = 0;
+    els.nativeVideoPlayer.addEventListener('touchend', (e) => {
+      if (state.playerMode !== 'native' || !Number.isFinite(els.nativeVideoPlayer.duration)) return;
+      const now = Date.now();
+      if (now - lastTapTime < 280) {
+        const rect = els.nativeVideoPlayer.getBoundingClientRect();
+        const x = (e.changedTouches?.[0]?.clientX ?? rect.width / 2) - rect.left;
+        const delta = x < rect.width / 2 ? -10 : 10;
+        els.nativeVideoPlayer.currentTime = Math.max(0, Math.min(els.nativeVideoPlayer.duration, els.nativeVideoPlayer.currentTime + delta));
+        showToast(delta < 0 ? '« Tua lùi 10s' : 'Tua tới 10s »');
+        lastTapTime = 0;
+      } else {
+        lastTapTime = now;
+      }
+    }, { passive: true });
+
+    // Draggable Floating ThoTube Logo with per-orientation persistence
+    function applySavedFloatingPos() {
+      const btn = els.floatingMenuBtn;
+      if (!btn) return;
+      const key = matchMedia('(orientation: landscape)').matches ? 'thotube_float_l' : 'thotube_float_p';
+      try {
+        const saved = JSON.parse(localStorage.getItem(key) || 'null');
+        if (saved && Number.isFinite(saved.dx) && Number.isFinite(saved.dy)) {
+          btn.style.transform = `translate3d(${saved.dx}px, ${saved.dy}px, 0)`;
+        } else {
+          btn.style.transform = '';
+        }
+      } catch (_) {}
+    }
+    (() => {
+      const btn = els.floatingMenuBtn;
+      if (!btn) return;
+      let startX = 0, startY = 0, baseX = 0, baseY = 0, curX = 0, curY = 0, moved = false;
+      const keyFor = () => matchMedia('(orientation: landscape)').matches ? 'thotube_float_l' : 'thotube_float_p';
+      btn.addEventListener('pointerdown', (e) => {
+        startX = e.clientX;
+        startY = e.clientY;
+        moved = false;
+        try {
+          const saved = JSON.parse(localStorage.getItem(keyFor()) || 'null');
+          baseX = saved?.dx || 0;
+          baseY = saved?.dy || 0;
+        } catch (_) { baseX = 0; baseY = 0; }
+        curX = baseX;
+        curY = baseY;
+        btn.setPointerCapture?.(e.pointerId);
+      });
+      btn.addEventListener('pointermove', (e) => {
+        if (!startX && !startY) return;
+        const dx = e.clientX - startX;
+        const dy = e.clientY - startY;
+        if (Math.hypot(dx, dy) > 6) moved = true;
+        if (!moved) return;
+        curX = Math.max(-(window.innerWidth - 68), Math.min(8, baseX + dx));
+        curY = Math.max(-(window.innerHeight - 140), Math.min(48, baseY + dy));
+        btn.style.transform = `translate3d(${curX}px, ${curY}px, 0)`;
+      });
+      btn.addEventListener('pointerup', () => {
+        if (moved) {
+          try { localStorage.setItem(keyFor(), JSON.stringify({ dx: Math.round(curX), dy: Math.round(curY) })); } catch (_) {}
+          btn.dataset.justDragged = '1';
+          setTimeout(() => { delete btn.dataset.justDragged; }, 80);
+        }
+        startX = 0;
+        startY = 0;
+      });
+    })();
+    syncViewportMetrics();
     els.exitFullscreenBtn.onclick = () => {
       exitInAppFullscreen();
       els.watchFullscreenBtn.focus({ preventScroll: true });
@@ -1728,7 +1845,10 @@
       els.tileDual.classList.remove('highlight');
     };
 
-    els.floatingMenuBtn.onclick = () => els.functionsModal.classList.remove('hidden');
+    els.floatingMenuBtn.onclick = () => {
+      if (els.floatingMenuBtn.dataset.justDragged) return;
+      els.functionsModal.classList.remove('hidden');
+    };
     els.closeFunctionsBtn.onclick = () => els.functionsModal.classList.add('hidden');
     els.modalQuickSearchBtn.onclick = () => {
       els.functionsModal.classList.add('hidden');

@@ -1216,16 +1216,37 @@ body.in-app-fullscreen .player-stage {
   body.force-landscape .player-sticky-wrap {
     display: grid;
     place-items: center;
+    padding: 0;
   }
   body.force-landscape .player-stage {
     position: absolute;
     left: 50%;
-    top: calc((100% + var(--top-safe) + var(--fullscreen-toolbar) - var(--bot-safe)) / 2);
-    width: calc(100dvh - var(--top-safe) - var(--bot-safe) - var(--fullscreen-toolbar));
-    height: calc(100vw - var(--left-safe) - var(--right-safe));
+    top: calc(50% + (var(--top-safe) - var(--bot-safe)) / 2);
+    width: calc(var(--vvh, 100dvh) - var(--top-safe) - var(--bot-safe) - var(--fullscreen-toolbar));
+    height: calc(var(--vvw, 100vw) - var(--left-safe) - var(--right-safe));
     transform: translate(-50%, -50%) rotate(90deg);
   }
 }
+@media (orientation: landscape) {
+  body.force-landscape .player-stage {
+    transform: none !important;
+    width: 100% !important;
+    height: 100% !important;
+    position: relative !important;
+    left: auto !important;
+    top: auto !important;
+  }
+}
+
+/* Adaptive display modes: FIT (default), FILL, ZOOM */
+body.video-fit #nativeVideoPlayer { object-fit: contain; }
+body.video-fill #nativeVideoPlayer { object-fit: cover; }
+body.video-zoom #playerStage .player-layer {
+  transform: scale(1.18);
+  transform-origin: center center;
+}
+body.watching .floating-menu-btn { opacity: 0.52; }
+.floating-menu-btn { touch-action: none; will-change: transform; }
 
 .video-card {
   display: block;
