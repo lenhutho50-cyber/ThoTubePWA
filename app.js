@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = '3.0.3';
+  const APP_VERSION = '3.0.5';
   const VIDEO_ID = /^[A-Za-z0-9_-]{11}$/;
   const API_CACHE_MS = 120_000;
   const apiCache = new Map();
@@ -873,7 +873,11 @@
   }
 
   function playNative() {
-    audioGraph.ctx?.resume().catch(() => {});
+    if (audioGraph.ctx && audioGraph.ctx.state !== 'running') {
+      audioGraph.ctx.resume().catch(() => {
+        if (state.playerMode === 'native') showToast('Bấm Phát để khôi phục âm thanh của tệp');
+      });
+    }
     return els.nativeVideoPlayer.play().catch(() => {
       if (state.playerMode === 'native') syncMiniPlayback(false);
     });
@@ -1011,7 +1015,6 @@
 
   function applyDspToGraph() {
     if (!audioGraph.ctx) return;
-    if (state.playerMode === 'native') audioGraph.ctx.resume?.().catch(() => {});
     const time = audioGraph.ctx.currentTime;
     const gains = state.eqEnabled ? state.eqBands : EQ_FREQS.map(() => 0);
     audioGraph.filters.forEach((filter, i) => {
@@ -1427,6 +1430,47 @@
         } else {
           showToast(state.vocalSuppress ? 'Đã bật tách/giảm giọng hát' : 'Đã tắt tách giọng hát');
         }
+        break;
+
+      case 'download':
+        openSubModal('Tải tệp', `
+          <p>Mở liên kết HTTPS trực tiếp đến tệp bạn có quyền tải. Trong Safari, dùng thông báo Tải xuống hoặc Chia sẻ → Lưu vào Tệp nếu trình phát mở tệp.</p>
+          <label for="approvedUrl">Liên kết trực tiếp</label>
+          <input id="approvedUrl" class="sub-input" type="url" inputmode="url" maxlength="2048" autocomplete="off" />
+          <a id="approvedOpen" class="studio-action approved-link hidden" target="_blank" rel="noopener noreferrer">Mở liên kết</a>
+          <p id="approvedHint" aria-live="polite"></p>
+          <a id="officialOffline" class="studio-action approved-link" target="_blank" rel="noopener noreferrer">
+            Mở phương thức lưu của YouTube
+          </a>
+        `, () => {
+          const input = $('approvedUrl');
+          const open = $('approvedOpen');
+          const hint = $('approvedHint');
+          const id = state.currentVideo?.videoId;
+          $('officialOffline').href = /^[A-Za-z0-9_-]{11}$/.test(id || '')
+            ? 'https://www.youtube.com/watch?v=' + id
+            : 'https://support.google.com/youtube/answer/11977233?hl=vi';
+          input.addEventListener('input', () => {
+            open.classList.add('hidden');
+            open.removeAttribute('href');
+            hint.textContent = '';
+            if (!input.value.trim()) return;
+            try {
+              const target = new URL(input.value.trim());
+              if (target.protocol !== 'https:' || target.username || target.password) throw new Error();
+              const host = target.hostname.toLowerCase().replace(/\.$/, '');
+              const restricted = ['youtube.com', 'youtu.be', 'youtube-nocookie.com', 'googlevideo.com'];
+              if (restricted.some(domain => host === domain || host.endsWith('.' + domain))) {
+                hint.textContent = 'Dùng phương thức lưu trực tiếp trong YouTube.';
+                return;
+              }
+              open.href = target.href;
+              open.classList.remove('hidden');
+            } catch (_) {
+              hint.textContent = 'Nhập URL HTTPS hợp lệ.';
+            }
+          });
+        });
         break;
 
       case 'localfile':
