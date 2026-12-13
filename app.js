@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = '3.0.1';
+  const APP_VERSION = '3.0.3';
   const VIDEO_ID = /^[A-Za-z0-9_-]{11}$/;
   const API_CACHE_MS = 120_000;
   const apiCache = new Map();
@@ -14,8 +14,9 @@
   let lyricsAbortCtrl = null;
   let sleepDeadline = 0;
   const DEFAULT_INVIDIOUS_POOL = ['https://yt.chocolatemoo53.com'];
-  const EQ_FREQS = [60, 230, 910, 3600, 7500, 14000];
-  const EQ_LABELS = ['60Hz', '230Hz', '910Hz', '3.6kHz', '7.5kHz', '14kHz'];
+  const EQ_FREQS = [60, 230, 910, 3600, 7000, 14000];
+  const STUDIO_PRESETS = {"Mặc định": [0, 0, 0, 0, 0, 0], "Bass": [5, 3, 0, 0, 0, 0], "Deep Bass": [8, 3, -2, 0, 0, 0], "Vocal": [-3, -2, 2, 4, 1, 0], "Pop": [2, 0, 1, 3, 2, 1], "Rock": [4, 2, -2, 2, 3, 2], "Acoustic": [2, 1, 0, 1, 3, 2], "Ballad": [0, -1, 2, 3, 1, 0], "EDM": [6, 2, -2, 0, 3, 3], "Cinema": [5, 1, 0, 2, 2, 0], "Night": [-5, -2, 1, 0, -2, -3], "Giảm lời": [3, 1, -7, -7, 2, 3], "Sáng": [-2, 0, 3, 4, 3, 1]};
+  const EQ_LABELS = ['60 Hz', '230 Hz', '910 Hz', '3.6 kHz', '7 kHz', '14 kHz'];
   const SPAM_REGEX = /(^|[^\p{L}\p{N}])(xổ số|kqxs|soi cầu|lô đề|tài xỉu|nổ hũ|bắn cá|cá độ)(?![\p{L}\p{N}])/iu;
 
   const FALLBACK_FEED = [
@@ -34,6 +35,7 @@
     speed: 1.0,
     pitch: 0,
     eqPreset: 'Mặc định',
+    eqEnabled: true,
     eqBands: [0, 0, 0, 0, 0, 0],
     vocalSuppress: false,
     liveChatOpen: false,
@@ -418,7 +420,7 @@
 
   function updateNav(category) {
     const tab = category === 'live' ? 'live' : 'home';
-    document.querySelectorAll('.nav-item').forEach((item) => {
+    document.querySelectorAll('.nav-item[data-tab]').forEach((item) => {
       const active = item.dataset.tab === tab;
       item.classList.toggle('active', active);
       if (active) item.setAttribute('aria-current', 'page');
@@ -970,7 +972,16 @@
 
       const lastFilter = filters[filters.length - 1];
       lastFilter.connect(dryGain);
-      dryGain.connect(ctx.destination);
+      const headroom = ctx.createGain();
+      const compressor = ctx.createDynamicsCompressor();
+      compressor.threshold.value = -3;
+      compressor.knee.value = 3;
+      compressor.ratio.value = 12;
+      compressor.attack.value = 0.003;
+      compressor.release.value = 0.15;
+      dryGain.connect(headroom);
+      headroom.connect(compressor);
+      compressor.connect(ctx.destination);
 
       lastFilter.connect(splitter);
       splitter.connect(merger, 0, 0);
@@ -985,11 +996,12 @@
       bassFilter.connect(bassGain);
       bassGain.connect(wetGain);
       merger.connect(wetGain);
-      wetGain.connect(ctx.destination);
+      wetGain.connect(headroom);
 
       audioGraph.ctx = ctx;
       audioGraph.src = src;
       audioGraph.filters = filters;
+      audioGraph.headroom = headroom;
       audioGraph.dryGain = dryGain;
       audioGraph.wetGain = wetGain;
       audioGraph.wiredEl = el;
@@ -1000,7 +1012,15 @@
   function applyDspToGraph() {
     if (!audioGraph.ctx) return;
     if (state.playerMode === 'native') audioGraph.ctx.resume?.().catch(() => {});
-    audioGraph.filters.forEach((f, idx) => { f.gain.value = state.eqBands[idx] || 0; });
+    const time = audioGraph.ctx.currentTime;
+    const gains = state.eqEnabled ? state.eqBands : EQ_FREQS.map(() => 0);
+    audioGraph.filters.forEach((filter, i) => {
+      filter.gain.cancelScheduledValues(time);
+      filter.gain.setTargetAtTime(gains[i], time, 0.025);
+    });
+    const trim = Math.max(0, ...gains) + (state.vocalSuppress ? 6 : 0);
+    audioGraph.headroom.gain.cancelScheduledValues(time);
+    audioGraph.headroom.gain.setTargetAtTime(10 ** (-trim / 20), time, 0.025);
     if (audioGraph.dryGain && audioGraph.wetGain) {
       audioGraph.dryGain.gain.value = state.vocalSuppress ? 0 : 1;
       audioGraph.wetGain.gain.value = state.vocalSuppress ? 1 : 0;
@@ -1166,6 +1186,7 @@
   // ---- Modals & Functions ----
   function openSubModal(title, html, onMount) {
     lyricsAbortCtrl?.abort();
+    els.subModal.classList.toggle('audio-studio', title === 'Audio Studio');
     els.subModalTitle.textContent = title;
     els.subModalBody.innerHTML = html;
     els.subModal.classList.remove('hidden');
@@ -1187,6 +1208,82 @@
     if (state.playerMode === 'yt') state.ytPlayer?.pauseVideo?.();
     if (state.playerMode === 'native') els.nativeVideoPlayer.pause();
     showToast('Đã hết giờ hẹn tắt Tho Tube');
+  }
+
+  function openAudioStudio() {
+    const supported = Boolean(window.AudioContext || window.webkitAudioContext);
+    const local = state.playerMode === 'native';
+    openSubModal('Audio Studio', !supported || !local ? `
+      <p class="studio-note">${supported ? 'EQ dành cho tệp nhạc hoặc video trên thiết bị. Trình phát YouTube nhúng giữ âm thanh gốc.' : 'Trình duyệt này chưa hỗ trợ xử lý âm thanh.'}</p>
+      ${supported ? '<button type="button" class="studio-action" id="studioFile">Chọn tệp trên máy</button>' : ''}
+    ` : `
+      <div class="studio-actions">
+        <label><input id="studioEnabled" type="checkbox"> Bật EQ</label>
+        <button type="button" id="studioReset">Đặt lại</button>
+        <button type="button" id="studioSave">Lưu tùy chỉnh</button>
+      </div>
+      ${EQ_LABELS.map((label, i) => `
+        <label class="studio-band"><span>${label}</span>
+          <input class="studio-range" type="range" min="-12" max="12" step="1">
+          <output></output>
+        </label>`).join('')}
+      <div class="studio-presets">
+        ${[...Object.keys(STUDIO_PRESETS), 'Tùy chỉnh'].map((name,i) => `<button type="button" data-preset="${i}">${name}</button>`).join('')}
+      </div>
+      <p id="studioStatus" class="studio-note" aria-live="polite"></p>
+    `, () => {
+      const choose = $('studioFile');
+      if (choose) choose.onclick = () => els.localAudioInput.click();
+      if (!supported || !local) return;
+      setupWebAudioForNativePlayer();
+      const sliders = [...els.subModalBody.querySelectorAll('.studio-range')];
+      const buttons = [...els.subModalBody.querySelectorAll('[data-preset]')];
+      const names = [...Object.keys(STUDIO_PRESETS), 'Tùy chỉnh'];
+      let saved;
+      try { saved = JSON.parse(localStorage.getItem('thotube_eq_custom')); } catch (_) {}
+      if (!Array.isArray(saved) || saved.length !== 6 || !saved.every(x => Number.isInteger(x) && Math.abs(x) <= 12)) {
+        saved = [...STUDIO_PRESETS['Mặc định']];
+      }
+      function sync() {
+        sliders.forEach((slider, i) => {
+          slider.value = state.eqBands[i];
+          slider.setAttribute('aria-label', EQ_LABELS[i]);
+          const gain = state.eqBands[i];
+          const percent = (gain + 12) * 100 / 24;
+          slider.style.setProperty('--fill-start', Math.min(percent,50)+'%');
+          slider.style.setProperty('--fill-end', Math.max(percent,50)+'%');
+          slider.nextElementSibling.value = (gain > 0 ? '+' : '') + gain + ' dB';
+        });
+        buttons.forEach((button,i) => button.setAttribute('aria-pressed', String(names[i] === state.eqPreset)));
+        $('studioEnabled').checked = state.eqEnabled;
+        $('studioStatus').textContent = audioGraph.ctx ? '' : 'Không thể mở bộ xử lý âm thanh trên trình duyệt này.';
+        applyDspToGraph();
+      }
+      function select(name) {
+        state.eqPreset = name;
+        state.eqBands = [...(name === 'Tùy chỉnh' ? saved : STUDIO_PRESETS[name])];
+        sync();
+      }
+      sliders.forEach((slider,i) => slider.oninput = () => {
+        state.eqPreset = 'Tùy chỉnh';
+        state.eqBands[i] = Number(slider.value);
+        sync();
+      });
+      buttons.forEach((button,i) => button.onclick = () => select(names[i]));
+      $('studioEnabled').onchange = event => { state.eqEnabled = event.target.checked; sync(); };
+      $('studioReset').onclick = () => select('Mặc định');
+      $('studioSave').onclick = () => {
+        saved = [...state.eqBands];
+        try {
+          localStorage.setItem('thotube_eq_custom', JSON.stringify(saved));
+          select('Tùy chỉnh');
+          $('studioStatus').textContent = 'Đã lưu cấu hình EQ.';
+        } catch (_) {
+          $('studioStatus').textContent = 'Không thể lưu cấu hình trên thiết bị này.';
+        }
+      };
+    });
+    els.closeSubModalBtn.focus({preventScroll:true});
   }
 
   function handleFunctionAction(fn) {
@@ -1241,42 +1338,7 @@
         break;
 
       case 'eq':
-        openSubModal('Bộ cân bằng âm thanh (EQ)', `
-          <div class="preset-grid">
-            <button class="btn-glass-sm eq-pre" data-name="Mặc định" data-vals="0,0,0,0,0,0" type="button">Mặc định</button>
-            <button class="btn-glass-sm eq-pre" data-name="Karaoke" data-vals="2,1,2,3,2,1" type="button">Karaoke</button>
-            <button class="btn-glass-sm eq-pre" data-name="Bass Boost" data-vals="6,4,1,0,0,0" type="button">Bass Boost</button>
-            <button class="btn-glass-sm eq-pre" data-name="Sáng giọng" data-vals="-1,0,2,4,4,2" type="button">Sáng giọng</button>
-          </div>
-          ${EQ_LABELS.map((lbl, idx) => `
-            <div class="ctrl-row">
-              <span style="width:52px">${lbl}</span>
-              <input class="eq-slider" data-idx="${idx}" type="range" min="-10" max="10" step="1" value="${state.eqBands[idx]}" style="flex:1" />
-              <span id="eqVal${idx}" style="width:34px;text-align:right">${state.eqBands[idx]}</span>
-            </div>
-          `).join('')}
-        `, () => {
-          document.querySelectorAll('.eq-pre').forEach((b) => {
-            b.onclick = () => {
-              state.eqPreset = b.dataset.name;
-              state.eqBands = b.dataset.vals.split(',').map(Number);
-              document.querySelectorAll('.eq-slider').forEach((s, i) => {
-                s.value = state.eqBands[i];
-                $(`eqVal${i}`).textContent = state.eqBands[i];
-              });
-              applyDspToGraph();
-              showToast(`EQ: ${state.eqPreset}`);
-            };
-          });
-          document.querySelectorAll('.eq-slider').forEach((s) => {
-            s.oninput = () => {
-              const i = Number(s.dataset.idx);
-              state.eqBands[i] = Number(s.value);
-              $(`eqVal${i}`).textContent = s.value;
-              applyDspToGraph();
-            };
-          });
-        });
+        openAudioStudio();
         break;
 
       case 'lyrics':
@@ -1646,6 +1708,18 @@
 
     els.closeDonateBtn.onclick = () => els.donateModal.classList.add('hidden');
     els.closeDonateBtn2.onclick = () => els.donateModal.classList.add('hidden');
+    const handle = $('studioHandle');
+    let swipeStart = null;
+    handle.addEventListener('pointerdown', event => {
+      swipeStart = event.clientY;
+      handle.setPointerCapture(event.pointerId);
+    });
+    handle.addEventListener('pointercancel', () => { swipeStart = null; });
+    handle.addEventListener('pointerup', event => {
+      if (swipeStart !== null && event.clientY - swipeStart > 48) els.closeSubModalBtn.click();
+      swipeStart = null;
+    });
+
     els.closeSubModalBtn.onclick = () => {
       lyricsAbortCtrl?.abort();
       els.subModal.classList.add('hidden');
@@ -1669,7 +1743,7 @@
       };
     });
 
-    document.querySelectorAll('.nav-item').forEach((item) => {
+    document.querySelectorAll('.nav-item[data-tab]').forEach((item) => {
       item.onclick = () => {
         const tab = item.dataset.tab;
         if (tab === 'home') {
@@ -1731,7 +1805,10 @@
 
     els.localAudioInput.addEventListener('change', (e) => {
       const f = e.target.files?.[0];
-      if (f) playLocalFile(f);
+      if (f) {
+        playLocalFile(f);
+        if (els.subModal.classList.contains('audio-studio') && !els.subModal.classList.contains('hidden')) openAudioStudio();
+      }
       e.target.value = '';
     });
   }

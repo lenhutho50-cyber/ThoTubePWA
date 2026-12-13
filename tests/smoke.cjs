@@ -6,7 +6,7 @@ const { chromium, webkit, devices } = require('playwright');
 
 const root = resolve(__dirname, '..');
 const mime = {
-  '.js': 'text/javascript', '.html': 'text/html', '.css': 'text/css',
+  '.woff2': 'font/woff2', '.js': 'text/javascript', '.html': 'text/html', '.css': 'text/css',
   '.webmanifest': 'application/manifest+json', '.png': 'image/png', '.webp': 'image/webp'
 };
 const { extname } = require('node:path');
@@ -15,15 +15,15 @@ const server = createServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost');
   if(process.env.THOTUBE_QA_TRACE) console.log("GET", url.pathname, url.search);
   const rel = url.pathname.replace(/^\/ThoTubePWA\/?/, '') || 'index.html';
-  if (!/^(?:index\.html|app\.js|styles\.css|sw\.js|manifest\.webmanifest|icons\/[\w.-]+\.(?:png|webp))$/.test(rel)) {
+  if (!/^(?:index\.html|app\.js|styles\.css|sw\.js|manifest\.webmanifest|fonts\/oswald\.woff2|icons\/[\w.-]+\.(?:png|webp))$/.test(rel)) {
     res.writeHead(404).end();
     return;
   }
   try {
     let body = await readFile(join(root, rel));
     // Emulate the next complete release on the same URL for the SW upgrade test.
-    if (version !== '3.0.1' && ['sw.js', 'app.js', 'index.html'].includes(rel)) {
-      body = body.toString('utf8').replaceAll('3.0.1', version);
+    if (version !== '3.0.3' && ['sw.js', 'app.js', 'index.html'].includes(rel)) {
+      body = body.toString('utf8').replaceAll('3.0.3', version);
     }
     res.writeHead(200, { 'Content-Type': mime[extname(rel)], 'Cache-Control': 'no-store', Connection: 'close' }).end(body);
   } catch (_) { res.writeHead(404).end(); }
@@ -75,7 +75,7 @@ function youtubeFixture() {
 const fixture = '(' + youtubeFixture.toString() + ')()';
 
 async function smoke(engine, url) {
-  version = '3.0.1';
+  version = '3.0.3';
   const browser = await engine.launch();
   try {
     const ctx = await browser.newContext({ ...devices['iPhone 15'], colorScheme: 'dark', serviceWorkers: 'block' });
@@ -185,6 +185,18 @@ async function smoke(engine, url) {
     await page.locator('#collapsedLiveChatBar').waitFor();
     await page.locator('#closeWatchBtn').click();
 
+    await page.locator('#floatingMenuBtn').click();
+    await page.locator('[data-fn="eq"]').click();
+    const supportsDsp = await page.evaluate(() => Boolean(window.AudioContext || window.webkitAudioContext));
+    await page.locator('#subModalTitle').getByText('Audio Studio').waitFor();
+    const studioNote = await page.locator('.studio-note').textContent();
+    assert.match(studioNote, /EQ dành cho|chưa hỗ trợ xử lý âm thanh/);
+    if (process.env.THOTUBE_SCREENSHOTS) await page.screenshot({path:`../studio-${engine.name()}.png`});
+    await page.locator('#closeSubModalBtn').click();
+    assert.equal(await page.locator('.premium-wordmark').textContent(), 'Premium');
+    await page.evaluate(() => document.fonts.ready);
+    assert.ok(await page.evaluate(() => [...document.fonts].some(f => f.family === 'Oswald' && f.status === 'loaded')));
+
     const wave = Buffer.alloc(16044);
     wave.write('RIFF', 0); wave.writeUInt32LE(16036, 4);
     wave.write('WAVEfmt ', 8); wave.writeUInt32LE(16, 16); wave.writeUInt16LE(1, 20);
@@ -209,6 +221,21 @@ async function smoke(engine, url) {
     } else {
       assert.equal(mediaError, 0, 'the local fixture must decode');
     }
+    await page.locator('#floatingMenuBtn').click();
+    await page.locator('[data-fn="eq"]').click();
+    if (supportsDsp) {
+      await page.getByRole('button', { name: 'Deep Bass', exact: true }).click();
+      assert.equal(await page.getByRole('slider', { name: '60 Hz', exact: true }).inputValue(), '8');
+      await page.getByRole('button', { name: 'Lưu tùy chỉnh' }).click();
+      await page.getByRole('button', { name: 'Đặt lại', exact: true }).click();
+      assert.equal(await page.getByRole('slider', { name: '60 Hz', exact: true }).inputValue(), '0');
+      await page.getByRole('button', { name: 'Tùy chỉnh', exact: true }).click();
+      assert.equal(await page.getByRole('slider', { name: '60 Hz', exact: true }).inputValue(), '8');
+      if (process.env.THOTUBE_SCREENSHOTS) await page.screenshot({path:`../local-studio-${engine.name()}.png`});
+    } else {
+      await page.getByText('Trình duyệt này chưa hỗ trợ xử lý âm thanh.').waitFor();
+    }
+    await page.locator('#closeSubModalBtn').click();
     assert.equal(await page.locator('#ytPlayerMount').isHidden(), true);
     await page.locator('#closeWatchBtn').click();
 
@@ -216,6 +243,18 @@ async function smoke(engine, url) {
     assert.deepEqual(violations, []);
     console.log(engine.name() + ': feed, cache, cancellation, playlist, donation, theme, live chat, local media, player, mini and fullscreen passed');
 
+    await page.locator('#closeDualPaneBtn').click();
+    for (const [width, height] of [[320,568],[440,956]]) {
+      await page.setViewportSize({width,height});
+      await page.waitForFunction(() => document.documentElement.scrollWidth === innerWidth);
+      if (await page.locator('#searchBarWrap').isVisible()) await page.locator('#toggleSearchBtn').click();
+      const nav = await page.locator('#bottomNav').boundingBox();
+      const tools = await page.locator('#floatingMenuBtn').boundingBox();
+      assert.ok(tools && nav && tools.y + tools.height <= nav.y + nav.height + 1);
+      const logo = await page.locator('.premium-wordmark').boundingBox();
+      assert.ok(logo && logo.x + logo.width < width);
+      if (process.env.THOTUBE_SCREENSHOTS && engine === webkit) await page.screenshot({path:`../iphone-${width}.png`});
+    }
     await ctx.close();
     const swContext = await browser.newContext({ ...devices['iPhone 15'] });
     const swPage = await swContext.newPage();
@@ -232,12 +271,12 @@ async function smoke(engine, url) {
     await swPage.goto(url, {waitUntil:'domcontentloaded'});
     await swPage.waitForFunction(() => !!navigator.serviceWorker.controller, null, { polling: 200 });
     assert.equal(swLoads, 1, 'first service worker install must not reload');
-    version = '3.0.2';
+    version = '3.0.4';
     await swPage.evaluate(async () => (await navigator.serviceWorker.getRegistration()).update());
     await swPage.locator('#updateBanner').waitFor();
     assert.equal(swLoads, 1, 'a pending update must not reload');
     await swPage.locator('#applyUpdateBtn').click();
-    await swPage.waitForFunction(() => !!document.querySelector('script[src*="3.0.2"]'));
+    await swPage.waitForFunction(() => !!document.querySelector('script[src*="3.0.4"]'));
     assert.equal(await swPage.locator('html').getAttribute('data-theme'), 'light');
     assert.equal(await swPage.evaluate(() => JSON.parse(localStorage.getItem('thotube_playlist')).length), 1);
     assert.equal(swLoads, 2, 'only explicit updates reload');
