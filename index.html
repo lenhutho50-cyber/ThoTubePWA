@@ -15,7 +15,7 @@
   <link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon.png?v=2" />
   <link rel="icon" type="image/png" sizes="48x48" href="./icons/favicon.png?v=2" />
   <script>try{const t=localStorage.getItem('thotube_theme');if(t==='light'||t==='dark')document.documentElement.dataset.theme=t}catch{}</script>
-  <link rel="stylesheet" href="./styles.css?v=3.1.0" />
+  <link rel="stylesheet" href="./styles.css?v=3.2.0" />
 </head>
 <body>
   <div id="app" class="app-shell">
@@ -26,7 +26,7 @@
 
     <!-- PWA Update Available Banner -->
     <div id="updateBanner" class="status-banner update hidden" role="region" aria-label="Cập nhật phiên bản">
-      <span>✨ Đã có phiên bản mới <strong>Tho Tube v3.1.0</strong></span>
+      <span>✨ Đã có phiên bản mới <strong>Tho Tube v3.2.0</strong></span>
       <div class="banner-actions">
         <button id="applyUpdateBtn" class="btn-primary-xs" type="button">Cập nhật</button>
         <button id="dismissUpdateBtn" class="icon-btn-sm" type="button" aria-label="Để sau">✕</button>
@@ -175,7 +175,7 @@
       <!-- Dual Screen Bottom Selector Pane -->
       <section id="dualPane" class="dual-pane hidden">
         <div class="dual-pane-header">
-          <span>Màn hình phụ (Chọn bài phát tiếp)</span>
+          <span>Chọn bài tiếp theo (Màn hình phụ)</span>
           <div class="dual-pane-actions">
             <button id="closeDualPaneBtn" class="pill-btn-sm danger" type="button">Đóng</button>
           </div>
@@ -198,8 +198,12 @@
         </div>
       </button>
       <div class="mini-player-actions">
-        <button id="miniPlayPauseBtn" class="mini-btn" type="button" aria-label="Phát hoặc tạm dừng">⏯</button>
-        <button id="miniCloseBtn" class="mini-btn" type="button" aria-label="Đóng trình phát">✕</button>
+        <button id="miniPlayPauseBtn" class="mini-btn" type="button" aria-label="Phát hoặc tạm dừng">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>
+        </button>
+        <button id="miniCloseBtn" class="mini-btn" type="button" aria-label="Đóng trình phát">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg>
+        </button>
       </div>
     </div>
 
@@ -228,86 +232,126 @@
         <span>Ủng hộ</span>
       </button>
       <button id="floatingMenuBtn" class="nav-item studio-nav" type="button" aria-label="Mở chức năng Tho Tube">
-        <span class="studio-icon" aria-hidden="true">▥</span><span>Công cụ</span>
+        <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="3" y="3" width="7.5" height="7.5" rx="2"></rect>
+          <rect x="13.5" y="3" width="7.5" height="7.5" rx="2"></rect>
+          <rect x="3" y="13.5" width="7.5" height="7.5" rx="2"></rect>
+          <rect x="13.5" y="13.5" width="7.5" height="7.5" rx="2"></rect>
+        </svg>
+        <span>Công cụ</span>
       </button>
     </nav>
 
-    <!-- 13-Function Glassmorphism Sheet -->
-    <div id="functionsModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <!-- 14-Function Glassmorphism Sheet -->
+    <div id="functionsModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Bảng 14 công cụ Tho Tube">
       <div class="glass-panel functions-sheet">
         <div class="sheet-header">
           <div class="sheet-title-wrap">
-            <button id="modalQuickSearchBtn" class="glass-icon-btn" type="button" aria-label="Tìm kiếm">🔍</button>
-            <h2>Chức năng</h2>
+            <button id="modalQuickSearchBtn" class="glass-icon-btn" type="button" aria-label="Tìm kiếm">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path></svg>
+            </button>
+            <h2>Công cụ</h2>
           </div>
           <div class="sheet-header-right">
-            <button id="toggleBgInfoBtn" class="glass-icon-btn" type="button" title="Phát nền">🔔</button>
-            <button id="closeFunctionsBtn" class="glass-icon-btn" type="button" aria-label="Đóng">✕</button>
+            <button id="toggleBgInfoBtn" class="glass-icon-btn" type="button" title="Thông tin phát nền" aria-label="Thông tin phát nền">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"></path><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"></path></svg>
+            </button>
+            <button id="closeFunctionsBtn" class="glass-icon-btn" type="button" aria-label="Đóng">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"></path></svg>
+            </button>
           </div>
         </div>
 
         <div class="functions-grid">
-          <button class="fn-tile" data-fn="pitch" type="button">
-            <span class="fn-ico">🎵</span>
-            <span class="fn-lbl">Đổi tone bài hát</span>
+          <button class="fn-tile" id="tilePitch" data-fn="pitch" type="button">
+            <span class="fn-ico" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"></path><circle cx="6" cy="18" r="3"></circle><circle cx="18" cy="16" r="3"></circle></svg>
+            </span>
+            <span class="fn-lbl">Đổi tone</span>
           </button>
-          <button class="fn-tile" data-fn="speed" type="button">
-            <span class="fn-ico">⏱️</span>
-            <span class="fn-lbl">Tốc độ</span>
+          <button class="fn-tile" id="tileSpeed" data-fn="speed" type="button">
+            <span class="fn-ico" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M12 13l4-4"></path><path d="M3.34 17a10 10 0 1 1 17.32 0"></path><circle cx="12" cy="13" r="1.5"></circle></svg>
+            </span>
+            <span class="fn-lbl">Tốc độ phát</span>
           </button>
-          <button class="fn-tile" data-fn="eq" type="button">
-            <span class="fn-ico">🎚️</span>
-            <span class="fn-lbl">EQ</span>
+          <button class="fn-tile" id="tileEq" data-fn="eq" type="button">
+            <span class="fn-ico" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"></path></svg>
+            </span>
+            <span class="fn-lbl">EQ / Studio</span>
           </button>
           <button class="fn-tile" data-fn="lyrics" type="button">
-            <span class="fn-ico">📄</span>
+            <span class="fn-ico" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><path d="M14 2v6h6M8 13h8M8 17h6"></path></svg>
+            </span>
             <span class="fn-lbl">Lời bài hát</span>
           </button>
           <button class="fn-tile" data-fn="livechat" type="button">
-            <span class="fn-ico">💬</span>
+            <span class="fn-ico" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path><path d="M8 9h8M8 13h5"></path></svg>
+            </span>
             <span class="fn-lbl">Chat trực tiếp</span>
           </button>
           <button class="fn-tile highlight" id="tileTheme" data-fn="theme" type="button">
-            <span class="fn-ico">☀️</span>
+            <span class="fn-ico" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32l1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32l1.41-1.41"></path></svg>
+            </span>
             <span class="fn-lbl">Sáng tối</span>
           </button>
           <button class="fn-tile" data-fn="dubbing" type="button">
-            <span class="fn-ico">🔊</span>
-            <span class="fn-lbl">Lồng tiếng</span>
+            <span class="fn-ico" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5L6 9H2v6h4l5 4V5z"></path><path d="M15.54 8.46a5 5 0 0 1 0 7.07M19.07 4.93a10 10 0 0 1 0 14.14"></path></svg>
+            </span>
+            <span class="fn-lbl">Bản âm thanh</span>
           </button>
           <button class="fn-tile" data-fn="playlist" type="button">
-            <span class="fn-ico">≣</span>
+            <span class="fn-ico" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h13M3 12h13M3 18h9"></path><path d="M17 14v6l5-3-5-3z"></path></svg>
+            </span>
             <span class="fn-lbl">Danh sách phát</span>
           </button>
           <button class="fn-tile" id="tileVocal" data-fn="vocal" type="button">
-            <span class="fn-ico">🎙️</span>
-            <span class="fn-lbl">Tắt giọng hát</span>
+            <span class="fn-ico" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z"></path><path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v3M3 3l18 18"></path></svg>
+            </span>
+            <span class="fn-lbl">Giảm giọng hát</span>
           </button>
           <button class="fn-tile" data-fn="localfile" type="button">
-            <span class="fn-ico">📂</span>
+            <span class="fn-ico" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path><path d="M12 11v6M9.5 14.5L12 11l2.5 3.5"></path></svg>
+            </span>
             <span class="fn-lbl">Nhạc Tệp iPhone</span>
           </button>
           <button class="fn-tile" data-fn="download" type="button">
-            <span class="fn-ico" aria-hidden="true">↓</span>
+            <span class="fn-ico" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><path d="M7 10l5 5 5-5M12 15V3"></path></svg>
+            </span>
             <span class="fn-lbl">Tải tệp</span>
           </button>
           <button class="fn-tile" id="tileSleep" data-fn="sleep" type="button">
-            <span class="fn-ico">⏲️</span>
-            <span class="fn-lbl">Hẹn giờ tắt video</span>
+            <span class="fn-ico" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="13" r="8"></circle><path d="M12 9v4l2.5 1.5M10 2h4M12 2v3"></path></svg>
+            </span>
+            <span class="fn-lbl">Hẹn giờ tắt</span>
           </button>
           <button class="fn-tile" id="tileDual" data-fn="dual" type="button">
-            <span class="fn-ico">🪟</span>
+            <span class="fn-ico" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"></rect><path d="M12 4v16"></path></svg>
+            </span>
             <span class="fn-lbl">Hai màn hình</span>
           </button>
           <button class="fn-tile" data-fn="lock" type="button">
-            <span class="fn-ico">🔒</span>
+            <span class="fn-ico" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="10" rx="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>
+            </span>
             <span class="fn-lbl">Khóa trẻ em</span>
           </button>
         </div>
 
         <div class="sheet-footer" style="grid-template-columns: minmax(0, 1fr);">
           <button id="openDonateFromSheet" class="sheet-footer-btn" type="button">ỦNG HỘ TÁC GIẢ</button>
-          <button id="openSettingsFromSheet" class="sheet-footer-btn hidden" type="button" hidden>Cài đặt · v3.1.0</button>
+          <button id="openSettingsFromSheet" class="sheet-footer-btn hidden" type="button" hidden>Cài đặt · v3.2.0</button>
         </div>
       </div>
     </div>
@@ -362,17 +406,18 @@
     <!-- Child Lock Overlay -->
     <div id="childLockOverlay" class="child-lock-overlay hidden">
       <button id="unlockHoldBtn" class="unlock-pill" type="button">
-        <span>🔒 Giữ 1.5s để mở khóa</span>
+        <span class="unlock-progress" aria-hidden="true"></span>
+        <span>Giữ 1.4s để mở khóa</span>
       </button>
     </div>
 
     <!-- Hidden File Input for Local Karaoke Files -->
-    <input id="localAudioInput" type="file" accept="audio/*,video/*" class="hidden" />
+    <input id="localAudioInput" type="file" accept=".mp3,.m4a,.aac,.wav,.mp4,.mov,audio/*,video/*" multiple class="hidden" />
 
     <!-- Toast Notification -->
     <div id="toast" class="toast hidden"></div>
   </div>
 
-  <script defer src="./app.js?v=3.1.0"></script>
+  <script defer src="./app.js?v=3.2.0"></script>
 </body>
 </html>
