@@ -22,8 +22,8 @@ const server = createServer(async (req, res) => {
   try {
     let body = await readFile(join(root, rel));
     // Emulate the next complete release on the same URL for the SW upgrade test.
-    if (version !== '3.0.5' && ['sw.js', 'app.js', 'index.html'].includes(rel)) {
-      body = body.toString('utf8').replaceAll('3.0.5', version);
+    if (version !== '3.1.0' && ['sw.js', 'app.js', 'index.html'].includes(rel)) {
+      body = body.toString('utf8').replaceAll('3.1.0', version);
     }
     res.writeHead(200, { 'Content-Type': mime[extname(rel)], 'Cache-Control': 'no-store', Connection: 'close' }).end(body);
   } catch (_) { res.writeHead(404).end(); }
@@ -75,7 +75,7 @@ function youtubeFixture() {
 const fixture = '(' + youtubeFixture.toString() + ')()';
 
 async function smoke(engine, url) {
-  version = '3.0.5';
+  version = '3.1.0';
   const browser = await engine.launch();
   try {
     const ctx = await browser.newContext({ ...devices['iPhone 15'], colorScheme: 'dark', serviceWorkers: 'block' });
@@ -281,12 +281,12 @@ async function smoke(engine, url) {
     await swPage.goto(url, {waitUntil:'domcontentloaded'});
     await swPage.waitForFunction(() => !!navigator.serviceWorker.controller, null, { polling: 200 });
     assert.equal(swLoads, 1, 'first service worker install must not reload');
-    version = '3.0.6';
+    version = '3.1.1';
     await swPage.evaluate(async () => (await navigator.serviceWorker.getRegistration()).update());
     await swPage.locator('#updateBanner').waitFor();
     assert.equal(swLoads, 1, 'a pending update must not reload');
     await swPage.locator('#applyUpdateBtn').click();
-    await swPage.waitForFunction(() => !!document.querySelector('script[src*="3.0.6"]'));
+    await swPage.waitForFunction(() => !!document.querySelector('script[src*="3.1.1"]'));
     assert.equal(await swPage.locator('html').getAttribute('data-theme'), 'light');
     assert.equal(await swPage.evaluate(() => JSON.parse(localStorage.getItem('thotube_playlist')).length), 1);
     assert.equal(swLoads, 2, 'only explicit updates reload');

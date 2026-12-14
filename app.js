@@ -77,6 +77,7 @@
     iosInstallBanner: $('iosInstallBanner'),
     dismissInstallBanner: $('dismissInstallBanner'),
     closeSearchBtn: $('closeSearchBtn'),
+    topBar: $('topBar'),
     brandHomeBtn: $('brandHomeBtn'),
     searchBarWrap: $('searchBarWrap'),
     searchInput: $('searchInput'),
@@ -608,9 +609,17 @@
     }
   }
 
+  function syncSearchTop() {
+    if (!els.topBar) return;
+    const bottom = Math.round(els.topBar.getBoundingClientRect().bottom);
+    if (bottom > 0) document.documentElement.style.setProperty('--search-top', `${bottom}px`);
+  }
+
   function openSearchMode() {
     document.body.classList.add('search-mode');
+    els.closeSearchBtn?.classList.remove('hidden');
     els.searchBarWrap.classList.remove('hidden');
+    syncSearchTop();
     els.searchSuggestions.classList.remove('hidden');
     renderSearchSuggestions(els.searchInput.value);
     els.searchInput.focus();
@@ -618,6 +627,7 @@
 
   function closeSearchMode(clearQuery = false) {
     document.body.classList.remove('search-mode');
+    els.closeSearchBtn?.classList.add('hidden');
     els.searchBarWrap.classList.add('hidden');
     els.searchSuggestions.classList.add('hidden');
     if (clearQuery) els.searchInput.value = '';
@@ -1507,13 +1517,20 @@
       case 'lyrics':
         openSubModal('Lời bài hát', `
           <div class="ctrl-row">
-            <input id="lyricsSearchInput" class="sub-input" type="text" value="${escapeHtml(state.currentVideo?.title || '')}" placeholder="Nhập tên bài hát..." />
+            <input id="lyricsSearchInput" class="sub-input" type="text" value="${escapeHtml(state.currentVideo?.title || '')}" placeholder="Nhập tên bài hát..." enterkeyhint="search" />
             <button id="lyricsSearchBtn" class="btn-primary-sm" type="button">Tìm</button>
           </div>
           <div id="lyricsOutput" class="lyrics-box">Đang tìm...</div>
         `, () => {
           const inp = $('lyricsSearchInput');
           $('lyricsSearchBtn').onclick = () => fetchLyrics(inp.value);
+          inp.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              fetchLyrics(inp.value);
+              inp.blur();
+            }
+          });
           fetchLyrics(inp.value);
         });
         break;
@@ -1544,9 +1561,10 @@
           <div id="plItems" style="display:flex;flex-direction:column;gap:8px;"></div>
         `, () => {
           const renderPl = () => {
+            els.subModalTitle.textContent = `Danh sách phát (${state.playlist.length})`;
             const wrap = $('plItems');
             if (!state.playlist.length) {
-              wrap.innerHTML = '<div style="color:#9ca3af;font-size:12.5px;">Chưa có bài hát nào được lưu.</div>';
+              wrap.innerHTML = '<div style="color:#cbd5e1;font-size:12.5px;">Chưa có bài hát nào được lưu.</div>';
               return;
             }
             wrap.innerHTML = '';
@@ -1802,7 +1820,7 @@
 
     document.querySelectorAll('.chip').forEach((chip) => {
       chip.onclick = () => {
-        els.searchSuggestions.classList.add('hidden');
+        closeSearchMode();
         loadFeed(chip.dataset.cat);
       };
     });
@@ -1862,6 +1880,7 @@
         if (matchMedia('(orientation: landscape)').matches && document.body.classList.contains('force-landscape')) {
           document.body.classList.remove('force-landscape');
         }
+        if (document.body.classList.contains('search-mode')) syncSearchTop();
         applySavedFloatingPos();
       });
     };
@@ -1905,10 +1924,14 @@
       }
     }, { passive: true });
 
-    // Draggable Floating ThoTube Logo with per-orientation persistence
+    // Draggable Floating ThoTube Logo only when detached from bottomNav
     function applySavedFloatingPos() {
       const btn = els.floatingMenuBtn;
       if (!btn) return;
+      if (btn.closest('#bottomNav')) {
+        btn.style.transform = '';
+        return;
+      }
       const key = matchMedia('(orientation: landscape)').matches ? 'thotube_float_l' : 'thotube_float_p';
       try {
         const saved = JSON.parse(localStorage.getItem(key) || 'null');
@@ -1921,7 +1944,7 @@
     }
     (() => {
       const btn = els.floatingMenuBtn;
-      if (!btn) return;
+      if (!btn || btn.closest('#bottomNav')) return;
       let startX = 0, startY = 0, baseX = 0, baseY = 0, curX = 0, curY = 0, moved = false;
       const keyFor = () => matchMedia('(orientation: landscape)').matches ? 'thotube_float_l' : 'thotube_float_p';
       btn.addEventListener('pointerdown', (e) => {
@@ -2141,17 +2164,23 @@
 
     let holdTimer = null;
     const startHold = () => {
-      clearTimeout(holdTimer);
+      if (holdTimer) return;
       holdTimer = setTimeout(() => {
+        holdTimer = null;
         els.childLockOverlay.classList.add('hidden');
         showToast('Đã mở khóa màn hình');
       }, 1400);
     };
-    const cancelHold = () => clearTimeout(holdTimer);
+    const cancelHold = () => {
+      clearTimeout(holdTimer);
+      holdTimer = null;
+    };
+    els.unlockHoldBtn.addEventListener('pointerdown', startHold);
+    els.unlockHoldBtn.addEventListener('pointerup', cancelHold);
+    els.unlockHoldBtn.addEventListener('pointercancel', cancelHold);
     els.unlockHoldBtn.addEventListener('touchstart', startHold, { passive: true });
-    els.unlockHoldBtn.addEventListener('mousedown', startHold);
     els.unlockHoldBtn.addEventListener('touchend', cancelHold);
-    els.unlockHoldBtn.addEventListener('mouseup', cancelHold);
+    els.unlockHoldBtn.addEventListener('touchcancel', cancelHold);
     els.unlockHoldBtn.addEventListener('mouseleave', cancelHold);
 
     els.localAudioInput.addEventListener('change', (e) => {
