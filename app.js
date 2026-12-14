@@ -460,13 +460,31 @@
     return `${Math.round(n)}`;
   }
 
+  function extractConcurrentViewers(raw) {
+    const cv = Number(raw?.concurrentViewers);
+    if (Number.isFinite(cv) && cv > 0) return cv;
+    for (const field of [raw?.viewCountText, raw?.viewText]) {
+      if (typeof field !== 'string') continue;
+      const m = field.trim().match(/^([\d,.]+)\s*(K|M|B|N|Tr|Tỷ)?\s*(?:people\s+)?(?:watching(?:\s+now)?|người đang xem)\b/i);
+      if (!m) continue;
+      const num = parseFloat(m[1].replace(/\./g, '').replace(',', '.'));
+      if (!Number.isFinite(num) || num <= 0) continue;
+      const mult = { k: 1e3, n: 1e3, m: 1e6, tr: 1e6, b: 1e9, tỷ: 1e9 }[(m[2] || '').toLowerCase()] || 1;
+      return Math.round(num * mult);
+    }
+    return 0;
+  }
+
   function formatViews(raw, isLive = false) {
+    if (isLive) {
+      const concurrent = extractConcurrentViewers(raw);
+      return concurrent > 0 ? `${formatCompactVi(concurrent)} người đang xem` : 'Đang phát trực tiếp';
+    }
     const n = Number(raw?.viewCount);
     if (Number.isFinite(n) && n > 0) {
-      return isLive ? `${formatCompactVi(n)} người đang xem` : `${formatCompactVi(n)} lượt xem`;
+      return `${formatCompactVi(n)} lượt xem`;
     }
-    if (isLive) return 'Đang phát trực tiếp';
-    if (typeof raw?.viewText === 'string' && /^[\d,.]+\s*(?:N|Tr|Tỷ)?\s*lượt xem$|^Đang phát trực tiếp$/i.test(raw.viewText.trim())) {
+    if (typeof raw?.viewText === 'string' && /^[\d,.]+\s*(?:N|Tr|Tỷ)?\s*lượt xem$/i.test(raw.viewText.trim())) {
       return raw.viewText.trim();
     }
     return '';
@@ -525,6 +543,7 @@
       isReplay,
       lengthSeconds,
       viewCount: Number.isFinite(Number(raw.viewCount)) ? Number(raw.viewCount) : 0,
+      concurrentViewers: isLive ? extractConcurrentViewers(raw) : 0,
       viewText: formatViews(raw, isLive),
       publishedText: formatPublishedTime(raw, isLive)
     };
@@ -789,23 +808,30 @@
       const validVodCount = pool.filter((it) => !it.isLive && it.lengthSeconds > 0).length;
 
       // Supplement Home / Music when upstream trending lacks verified VODs (e.g. returns 0s/live clips).
-      if (category === 'home' && validVodCount < 8) {
-        const extraQueries = [
-          ['mv', 'search', { q: 'mv ca nhạc việt nam mới nhất' }],
-          ['ent', 'search', { q: 'chương trình giải trí hài việt nam' }],
-          ['bolero', 'search', { q: 'bolero trữ tình chọn lọc' }],
-          ['live', 'search', { q: 'trực tiếp giải trí việt nam', features: 'live' }]
-        ];
-        const settled = await Promise.allSettled(extraQueries.map(([, a, p]) => apiGet(a, p, signal)));
-        if (signal.aborted) return;
-        const buckets = settled.map((res, idx) => (res.status === 'fulfilled' && Array.isArray(res.value))
-          ? res.value.map(normalizeItem).filter(Boolean).map((it) => ({ ...it, _feedBucket: extraQueries[idx][0] }))
-          : []);
-        const maxLen = Math.max(0, ...buckets.map((b) => b.length));
-        for (let i = 0; i < maxLen; i++) {
-          for (const b of buckets) {
-            if (b[i]) pool.push(b[i]);
+      if (category === 'home') {
+        if (validVodCount < 8) {
+          const extraQueries = [
+            ['mv', 'search', { q: 'mv ca nhạc việt nam mới nhất' }],
+            ['ent', 'search', { q: 'chương trình giải trí hài việt nam' }],
+            ['bolero', 'search', { q: 'bolero trữ tình chọn lọc' }],
+            ['live', 'search', { q: 'trực tiếp giải trí việt nam', features: 'live' }]
+          ];
+          const settled = await Promise.allSettled(extraQueries.map(([, a, p]) => apiGet(a, p, signal)));
+          if (signal.aborted) return;
+          const buckets = settled.map((res, idx) => (res.status === 'fulfilled' && Array.isArray(res.value))
+            ? res.value.map(normalizeItem).filter(Boolean).map((it) => ({ ...it, _feedBucket: extraQueries[idx][0] }))
+            : []);
+          const maxLen = Math.max(0, ...buckets.map((b) => b.length));
+          for (let i = 0; i < maxLen; i++) {
+            for (const b of buckets) {
+              if (b[i]) pool.push(b[i]);
+            }
           }
+        }
+        // Guarantee regular non-live VODs lead Home even if all upstream endpoints return only livestreams.
+        const vodCount = pool.filter((it) => !it.isLive && it.lengthSeconds > 0).length;
+        if (vodCount < 2) {
+          pool.push(...FALLBACK_FEED.filter((it) => !it.isLive));
         }
       } else if (category === 'music' && validVodCount < 6) {
         const extraQueries = [
@@ -1146,13 +1172,17 @@
 
   function applyEnrichedMetaToCard(card, item, enriched) {
     if (!card.isConnected || !enriched) return;
+    const nextLive = enriched.isLive || item.isLive;
+    const nextConcurrent = nextLive ? (enriched.concurrentViewers || item.concurrentViewers || 0) : 0;
+    const nextViewCount = enriched.viewCount || item.viewCount;
     Object.assign(item, {
-      viewCount: enriched.viewCount || item.viewCount,
-      viewText: enriched.viewText || item.viewText,
+      viewCount: nextViewCount,
+      concurrentViewers: nextConcurrent,
+      isLive: nextLive,
+      viewText: formatViews({ viewCount: nextViewCount, concurrentViewers: nextConcurrent, viewText: enriched.viewText || item.viewText }, nextLive),
       publishedText: enriched.publishedText || item.publishedText,
       authorAvatar: enriched.authorAvatar || item.authorAvatar,
       channelHandle: enriched.channelHandle || item.channelHandle,
-      isLive: enriched.isLive || item.isLive,
       lengthSeconds: enriched.lengthSeconds || item.lengthSeconds
     });
     const statsEl = card.querySelector('.video-card-stats');
@@ -1677,8 +1707,8 @@
   function playLocalFile(entry) {
     if (!entry) return;
     const blob = entry instanceof Blob ? entry : entry.blob;
-    if (!(blob instanceof Blob)) {
-      showToast('Tệp không có dữ liệu hợp lệ.');
+    if (!(blob instanceof Blob) || blob.size <= 0) {
+      showToast('Tệp không có dữ liệu hoặc đã bị hệ thống giải phóng. Hãy chọn lại từ Tệp.');
       return;
     }
     const rawName = entry.name || entry.fileName || entry.title || 'ThoTube-Media';

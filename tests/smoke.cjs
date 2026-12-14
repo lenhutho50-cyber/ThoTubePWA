@@ -15,7 +15,7 @@ const server = createServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost');
   if(process.env.THOTUBE_QA_TRACE) console.log("GET", url.pathname, url.search);
   const rel = url.pathname.replace(/^\/ThoTubePWA\/?/, '') || 'index.html';
-  if (!/^(?:index\.html|app\.js|media-tools\.js|styles\.css|sw\.js|manifest\.webmanifest|fonts\/oswald\.woff2|vendor\/lamejs\.iife\.js|icons\/[\w.-]+\.(?:png|webp))$/.test(rel)) {
+  if (!/^(?:index\.html|app\.js|media-tools\.js|mp3-worker\.js|styles\.css|sw\.js|manifest\.webmanifest|fonts\/oswald\.woff2|vendor\/lamejs\.iife\.js|icons\/[\w.-]+\.(?:png|webp))$/.test(rel)) {
     res.writeHead(404).end();
     return;
   }

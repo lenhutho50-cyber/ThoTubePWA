@@ -1,12 +1,13 @@
 const CACHE_PREFIX = 'thotube-pwa-';
 const VERSION = '3.3.0';
-const CACHE_NAME = CACHE_PREFIX + 'v' + VERSION;
+const CACHE_NAME = CACHE_PREFIX + 'v' + VERSION + '-s1';
 const ROOT = new URL('./', self.registration.scope);
 const SHELL = [
   'index.html',
   'fonts/oswald.woff2',
   'styles.css?v=' + VERSION,
   'media-tools.js?v=' + VERSION,
+  'mp3-worker.js',
   'app.js?v=' + VERSION,
   'manifest.webmanifest?v=2',
   'icons/apple-touch-icon.png?v=2',
@@ -55,7 +56,7 @@ self.addEventListener('fetch', (event) => {
   const relative = url.pathname.slice(ROOT.pathname.length);
   const navigation = req.mode === 'navigate' && ['', 'index.html'].includes(relative);
   const asset = SHELL.includes(url.href);
-  const versionedAsset = /^(?:app|media-tools)\.js$|^styles\.css$|^vendor\/lamejs\.iife\.js$/.test(relative);
+  const versionedAsset = /^(?:app|media-tools|mp3-worker)\.js$|^styles\.css$|^vendor\/lamejs\.iife\.js$/.test(relative);
   if (!navigation && !asset && !versionedAsset) return;
 
   event.respondWith((async () => {

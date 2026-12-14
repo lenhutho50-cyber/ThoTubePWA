@@ -7,6 +7,8 @@
   const MAX_DOWNLOAD_BYTES = 300 * 1024 * 1024;
   const MAX_CONVERT_INPUT_BYTES = 120 * 1024 * 1024;
   const MAX_CONVERT_DURATION_SEC = 1800;
+  const MAX_CONCURRENT_DOWNLOADS = 2;
+  const MAX_CONCURRENT_CONVERTS = 1;
   const ALLOWED_BITRATES = [128, 192, 256, 320];
   const RESTRICTED_HOSTS = ['youtube.com', 'youtu.be', 'youtube-nocookie.com', 'googlevideo.com'];
 
@@ -302,8 +304,82 @@
     return out;
   }
 
+  function encodeMp3InWorker({ channels, sampleRate, bitrate, title, artist, album = 'Tho Tube', jpegBytes = null, leftPcm, rightPcm, signal, onProgress }) {
+    return new Promise((resolve, reject) => {
+      if (typeof Worker !== 'function') {
+        reject(new Error('WORKER_UNAVAILABLE'));
+        return;
+      }
+      let worker;
+      try {
+        worker = new Worker('./mp3-worker.js');
+      } catch (err) {
+        reject(new Error('WORKER_UNAVAILABLE'));
+        return;
+      }
+      let settled = false;
+      const cleanup = () => {
+        signal?.removeEventListener('abort', onAbort);
+        try { worker?.terminate(); } catch (_) {}
+      };
+      const onAbort = () => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        reject(new DOMException('Cancelled', 'AbortError'));
+      };
+      if (signal?.aborted) {
+        onAbort();
+        return;
+      }
+      signal?.addEventListener('abort', onAbort, { once: true });
+
+      worker.onmessage = (event) => {
+        const msg = event.data || {};
+        if (msg.type === 'progress') {
+          onProgress?.(msg.percent);
+        } else if (msg.type === 'done') {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          resolve(new Blob(msg.buffers || [], { type: 'audio/mpeg' }));
+        } else if (msg.type === 'error') {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          reject(new Error(msg.message || 'Lỗi Web Worker MP3.'));
+        }
+      };
+      worker.onerror = (err) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        reject(new Error(err?.message || 'WORKER_RUNTIME_ERROR'));
+      };
+
+      const transfer = [leftPcm.buffer];
+      if (rightPcm) transfer.push(rightPcm.buffer);
+      let jpegCopy = null;
+      if (jpegBytes instanceof Uint8Array && jpegBytes.length) {
+        jpegCopy = new Uint8Array(jpegBytes);
+        transfer.push(jpegCopy.buffer);
+      }
+      worker.postMessage({
+        channels,
+        sampleRate,
+        bitrate,
+        title,
+        artist,
+        album,
+        jpegBuffer: jpegCopy ? jpegCopy.buffer : null,
+        leftBuffer: leftPcm.buffer,
+        rightBuffer: rightPcm ? rightPcm.buffer : null
+      }, transfer);
+    });
+  }
+
   async function convertBlobToMp3(inputBlob, { bitrate = 192, title = '', artist = '', jpegBytes = null, signal, onProgress } = {}) {
-    if (!inputBlob || inputBlob.size <= 0) throw new Error('Tệp nguồn rỗng.');
+    if (!inputBlob || inputBlob.size <= 0) throw new Error('Tệp nguồn rỗng hoặc đã bị hệ thống giải phóng.');
     if (inputBlob.size > MAX_CONVERT_INPUT_BYTES) {
       throw new Error('Tệp nguồn vượt quá 120 MB — giới hạn an toàn để chuyển đổi trên iPhone.');
     }
@@ -311,11 +387,10 @@
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) throw new Error('Trình duyệt hiện tại không hỗ trợ giải mã âm thanh (AudioContext).');
 
-    const lame = await ensureLameLoaded();
     if (signal?.aborted) throw new DOMException('Cancelled', 'AbortError');
     onProgress?.(5);
 
-    const buf = await inputBlob.arrayBuffer();
+    let buf = await inputBlob.arrayBuffer();
     if (signal?.aborted) throw new DOMException('Cancelled', 'AbortError');
 
     const decodeCtx = new AC();
@@ -323,6 +398,7 @@
     try {
       audioBuffer = await decodeCtx.decodeAudioData(buf);
     } finally {
+      buf = null;
       await decodeCtx.close().catch(() => {});
     }
     if (signal?.aborted) throw new DOMException('Cancelled', 'AbortError');
@@ -330,38 +406,69 @@
       throw new Error('Thời lượng tệp vượt quá 30 phút — giới hạn bộ nhớ an toàn trên thiết bị.');
     }
 
+    const duration = audioBuffer.duration;
     const channels = Math.min(2, Math.max(1, audioBuffer.numberOfChannels || 1));
     const sampleRate = audioBuffer.sampleRate || 44100;
     const leftPcm = floatToInt16(audioBuffer.getChannelData(0));
     const rightPcm = channels === 2 ? floatToInt16(audioBuffer.getChannelData(1)) : null;
+    audioBuffer = null; // Free Float32 PCM memory before encoding starts.
 
-    const encoder = new lame.Mp3Encoder(channels, sampleRate, kbps);
-    const chunks = [];
-    const tag = buildId3v2Tag({ title, artist, jpegBytes });
-    if (tag.length) chunks.push(tag);
-
-    const blockSize = 1152 * 40;
-    const total = leftPcm.length;
-    for (let i = 0; i < total; i += blockSize) {
-      if (signal?.aborted) throw new DOMException('Cancelled', 'AbortError');
-      const end = Math.min(total, i + blockSize);
-      const lSlice = leftPcm.subarray(i, end);
-      const encoded = rightPcm
-        ? encoder.encodeBuffer(lSlice, rightPcm.subarray(i, end))
-        : encoder.encodeBuffer(lSlice);
-      if (encoded.length > 0) chunks.push(new Uint8Array(encoded));
-      onProgress?.(Math.min(96, 15 + Math.round((end / total) * 81)));
-      await new Promise((r) => setTimeout(r, 0));
+    let mp3Blob = null;
+    let engine = 'worker';
+    if (typeof Worker === 'function') {
+      try {
+        mp3Blob = await encodeMp3InWorker({
+          channels,
+          sampleRate,
+          bitrate: kbps,
+          title,
+          artist,
+          jpegBytes,
+          leftPcm: new Int16Array(leftPcm),
+          rightPcm: rightPcm ? new Int16Array(rightPcm) : null,
+          signal,
+          onProgress
+        });
+      } catch (err) {
+        if (err?.name === 'AbortError' || err?.message !== 'WORKER_UNAVAILABLE') {
+          if (err?.name === 'AbortError') throw err;
+        }
+        mp3Blob = null;
+      }
     }
 
-    const tail = encoder.flush();
-    if (tail.length > 0) chunks.push(new Uint8Array(tail));
-    onProgress?.(100);
+    if (!mp3Blob) {
+      engine = 'main';
+      const lame = await ensureLameLoaded();
+      const encoder = new lame.Mp3Encoder(channels, sampleRate, kbps);
+      const chunks = [];
+      const tag = buildId3v2Tag({ title, artist, jpegBytes });
+      if (tag.length) chunks.push(tag);
 
-    const mp3Blob = new Blob(chunks, { type: 'audio/mpeg' });
+      const blockSize = 1152 * 40;
+      const total = leftPcm.length;
+      for (let i = 0; i < total; i += blockSize) {
+        if (signal?.aborted) throw new DOMException('Cancelled', 'AbortError');
+        const end = Math.min(total, i + blockSize);
+        const lSlice = leftPcm.subarray(i, end);
+        const encoded = rightPcm
+          ? encoder.encodeBuffer(lSlice, rightPcm.subarray(i, end))
+          : encoder.encodeBuffer(lSlice);
+        if (encoded.length > 0) chunks.push(new Uint8Array(encoded));
+        onProgress?.(Math.min(96, 15 + Math.round((end / total) * 81)));
+        await new Promise((r) => setTimeout(r, 0));
+      }
+
+      const tail = encoder.flush();
+      if (tail.length > 0) chunks.push(new Uint8Array(tail));
+      mp3Blob = new Blob(chunks, { type: 'audio/mpeg' });
+      chunks.length = 0;
+    }
+
+    onProgress?.(100);
     const check = await verifyMediaBlob(mp3Blob, 'mp3');
     if (!check.ok) throw new Error(check.reason || 'Lỗi kiểm tra định dạng MP3 đầu ra.');
-    return { blob: mp3Blob, duration: audioBuffer.duration, bitrate: kbps };
+    return { blob: mp3Blob, duration, bitrate: kbps, engine };
   }
 
   async function streamDownload(url, { signal, onProgress } = {}) {
@@ -410,6 +517,7 @@
     }
 
     const blob = new Blob(parts, { type: ct || (ext === 'mp4' ? 'video/mp4' : ext === 'mp3' ? 'audio/mpeg' : 'application/octet-stream') });
+    parts.length = 0;
     const verify = await verifyMediaBlob(blob, ext);
     if (!verify.ok) throw new Error(verify.reason);
     onProgress?.({ received: blob.size, total: blob.size, percent: 100, bytesPerSec: 0, etaSec: 0 });
@@ -479,7 +587,6 @@
     job.status = 'downloading';
     job.error = '';
     job.percent = 0;
-    job.retryFn = () => runDownloadJob(job, url, { convertToMp3, bitrate, duration });
     notify();
 
     try {
@@ -561,7 +668,6 @@
     job.status = 'converting';
     job.error = '';
     job.percent = 0;
-    job.retryFn = () => runConvertJob(job, sourceBlob, { bitrate, title, artist, duration });
     notify();
 
     try {
@@ -607,22 +713,75 @@
     }
   }
 
+  const taskQueue = [];
+  let activeDownloads = 0;
+  let activeConverts = 0;
+
+  function drainQueue() {
+    for (let i = 0; i < taskQueue.length; ) {
+      const task = taskQueue[i];
+      if (task.job.status === 'cancelled') {
+        taskQueue.splice(i, 1);
+        continue;
+      }
+      if (task.kind === 'convert') {
+        if (activeConverts >= MAX_CONCURRENT_CONVERTS) { i++; continue; }
+        taskQueue.splice(i, 1);
+        activeConverts++;
+        Promise.resolve(task.run()).finally(() => {
+          activeConverts = Math.max(0, activeConverts - 1);
+          drainQueue();
+        });
+      } else {
+        if (activeDownloads >= MAX_CONCURRENT_DOWNLOADS) { i++; continue; }
+        taskQueue.splice(i, 1);
+        activeDownloads++;
+        Promise.resolve(task.run()).finally(() => {
+          activeDownloads = Math.max(0, activeDownloads - 1);
+          drainQueue();
+        });
+      }
+    }
+  }
+
+  function enqueueTask(job, kind, fn) {
+    job.status = 'queued';
+    job.error = '';
+    job.percent = 0;
+    job.queueKind = kind;
+    job.retryFn = () => enqueueTask(job, kind, fn);
+    notify();
+    taskQueue.push({ job, kind, run: fn });
+    drainQueue();
+  }
+
   const downloadManager = {
     jobs,
+    getLimits() {
+      return { maxDownloads: MAX_CONCURRENT_DOWNLOADS, maxConverts: MAX_CONCURRENT_CONVERTS };
+    },
     subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); },
     startUrlDownload(opts) {
       const job = createJob(opts);
-      runDownloadJob(job, opts.url, opts);
+      const kind = opts.convertToMp3 ? 'convert' : 'download';
+      enqueueTask(job, kind, () => runDownloadJob(job, opts.url, opts));
       return job;
     },
     startLocalConvert(opts) {
       const job = createJob({ ...opts, format: 'mp3', quality: `${opts.bitrate || 192} kbps` });
-      runConvertJob(job, opts.blob, opts);
+      enqueueTask(job, 'convert', () => runConvertJob(job, opts.blob, opts));
       return job;
     },
     cancel(id) {
       const job = jobs.find((j) => j.id === id);
-      job?.controller?.abort();
+      if (!job) return;
+      if (job.status === 'queued') {
+        job.status = 'cancelled';
+        job.error = 'Đã hủy';
+        notify();
+        return;
+      }
+      job.controller?.abort();
     },
     retry(id) {
       const job = jobs.find((j) => j.id === id);
@@ -632,6 +791,7 @@
       const idx = jobs.findIndex((j) => j.id === id);
       if (idx >= 0) {
         jobs[idx].controller?.abort();
+        jobs[idx].status = 'cancelled';
         jobs.splice(idx, 1);
         notify();
       }

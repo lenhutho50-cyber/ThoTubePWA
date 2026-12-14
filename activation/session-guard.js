@@ -1,6 +1,6 @@
 (() => {
   let checking = false;
-  let offlineTimer = null;
+  let retryTimer = null;
 
   async function probeSession(timeoutMs = 5500) {
     const result = await fetch('/session', { cache: 'no-store', signal: AbortSignal.timeout(timeoutMs) });
@@ -8,24 +8,28 @@
   }
 
   async function verifySession() {
-    if (checking || document.hidden) return;
+    if (checking || document.hidden || navigator.onLine === false) return;
     checking = true;
+    clearTimeout(retryTimer);
     try {
       const status = await probeSession(5500);
       if (status === 401 || status === 403) {
         location.replace('/activate');
         return;
       }
-      if (status !== 204) throw new Error('Transient status ' + status);
+      // Transient 5xx or proxy responses must not wipe a valid session or stop playback.
     } catch (_) {
-      // Allow a brief grace retry when iOS wakes from lock screen or switches Wi-Fi/5G.
+      // Allow a brief grace retry on transient wake/network hiccups; NEVER kick on offline/timeout.
       await new Promise((r) => setTimeout(r, 2000));
-      if (document.hidden) return;
+      if (document.hidden || navigator.onLine === false) return;
       try {
         const retryStatus = await probeSession(7500);
-        if (retryStatus !== 204) location.replace('/activate');
+        if (retryStatus === 401 || retryStatus === 403) {
+          location.replace('/activate');
+          return;
+        }
       } catch (__) {
-        location.replace('/activate');
+        retryTimer = setTimeout(verifySession, 15_000);
       }
     } finally {
       checking = false;
@@ -33,21 +37,9 @@
   }
 
   document.addEventListener('visibilitychange', () => {
-    if (!document.hidden) {
-      clearTimeout(offlineTimer);
-      verifySession();
-    }
+    if (!document.hidden) verifySession();
   });
   window.addEventListener('pageshow', verifySession);
-  window.addEventListener('online', () => {
-    clearTimeout(offlineTimer);
-    verifySession();
-  });
-  window.addEventListener('offline', () => {
-    clearTimeout(offlineTimer);
-    offlineTimer = setTimeout(() => {
-      if (!navigator.onLine && !document.hidden) verifySession();
-    }, 3000);
-  });
+  window.addEventListener('online', verifySession);
   setInterval(verifySession, 30_000);
 })();

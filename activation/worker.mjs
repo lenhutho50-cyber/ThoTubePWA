@@ -201,7 +201,7 @@ function feedVideoMetadata(item) {
   for (const key of ['videoId', 'title', 'author', 'publishedText', 'viewText', 'viewCountText']) {
     if (typeof item[key] === 'string') result[key] = item[key].slice(0, key === 'title' ? 500 : 200);
   }
-  for (const key of ['lengthSeconds', 'viewCount']) {
+  for (const key of ['lengthSeconds', 'viewCount', 'concurrentViewers']) {
     if (typeof item[key] === 'number' && Number.isFinite(item[key])) result[key] = item[key];
   }
   if (typeof item.authorId === 'string' && /^[\w-]{6,40}$/.test(item.authorId)) {
