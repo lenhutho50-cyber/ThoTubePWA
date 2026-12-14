@@ -18,16 +18,18 @@
   const STUDIO_PRESETS = {"Mặc định": [0, 0, 0, 0, 0, 0], "Bass": [5, 3, 0, 0, 0, 0], "Deep Bass": [8, 3, -2, 0, 0, 0], "Vocal": [-3, -2, 2, 4, 1, 0], "Pop": [2, 0, 1, 3, 2, 1], "Rock": [4, 2, -2, 2, 3, 2], "Acoustic": [2, 1, 0, 1, 3, 2], "Ballad": [0, -1, 2, 3, 1, 0], "EDM": [6, 2, -2, 0, 3, 3], "Cinema": [5, 1, 0, 2, 2, 0], "Night": [-5, -2, 1, 0, -2, -3], "Giảm lời": [3, 1, -7, -7, 2, 3], "Sáng": [-2, 0, 3, 4, 3, 1]};
   const EQ_LABELS = ['60 Hz', '230 Hz', '910 Hz', '3.6 kHz', '7 kHz', '14 kHz'];
   const SPAM_REGEX = /(^|[^\p{L}\p{N}])(xổ số|kqxs|soi cầu|lô đề|tài xỉu|nổ hũ|bắn cá|cá độ)(?![\p{L}\p{N}])/iu;
+  const COMMERCIAL_SPAM_REGEX = /(chốt đơn|xả kho|thanh lý toàn bộ|giá sỉ|livestream bán|bán hàng online|sale sập sàn|săn sale|tuyển sỉ|đặt hàng inbox|mua ngay kẻo lỡ|phát trực tiếp của\s+\S+)/iu;
 
   const FALLBACK_FEED = [
-    { videoId: '4xDzrJKXOOY', title: 'synthwave radio - chill synth / retro beats', author: 'Lofi Girl', isLive: true, lengthSeconds: 0, viewText: 'Đang phát trực tiếp' },
     { videoId: '5qap5aO4i9A', title: 'Nhạc Thư Giãn Không Lời Piano & Acoustic', author: 'Chill Vibes VN', isLive: false, lengthSeconds: 3600, viewText: '' },
-    { videoId: 'DWcJFNfaw9c', title: 'Relaxing Guitar & Ambient Music Mix', author: 'Acoustic Garden', isLive: false, lengthSeconds: 2420, viewText: '' }
+    { videoId: 'DWcJFNfaw9c', title: 'Relaxing Guitar & Ambient Music Mix', author: 'Acoustic Garden', isLive: false, lengthSeconds: 2420, viewText: '' },
+    { videoId: '4xDzrJKXOOY', title: 'synthwave radio - chill synth / retro beats', author: 'Lofi Girl', isLive: true, lengthSeconds: 0, viewText: 'Đang phát trực tiếp' }
   ];
 
   const state = {
     theme: readStorage('thotube_theme') || (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'),
     category: 'home',
+    personalizeFeed: readStorage('thotube_personalize') === '1',
     currentVideo: null,
     playerMode: 'none', // 'yt' | 'native'
     isMinimized: false,
@@ -495,13 +497,19 @@
     return '';
   }
 
+  const VN_DIACRITIC_RX = /[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]/i;
+  const HOME_MUSIC_ENT_RX = /\b(mv|official|âm nhạc|nhạc|ca sĩ|hài|giải trí|acoustic|bolero|concert|live session|tập\s*\d+|remix|ballad|karaoke)\b/i;
+  const MUSIC_RX = /\b(mv|official|âm nhạc|nhạc|ca khúc|playlist|remix|acoustic|ca sĩ|album|cover|audio|bolero|lyrics)\b/i;
+  const KARAOKE_RX = /\b(karaoke|beat|tone nam|tone nữ|nhạc sống|song ca|instrumental)\b/i;
+
   function normalizeItem(raw) {
     if (!raw || typeof raw.videoId !== 'string' || !VIDEO_ID.test(raw.videoId)) return null;
     const title = typeof raw.title === 'string' ? raw.title.trim().slice(0, 500) : '';
     if (!title || SPAM_REGEX.test(title)) return null;
     const lengthSeconds = Number(raw.lengthSeconds || 0);
-    const isLive = raw.liveNow === true || raw.isLive === true || (lengthSeconds === 0 && !Number(raw.viewCount) && /trực tiếp|livestream|\blive\b/i.test(title));
-    const isReplay = !isLive && lengthSeconds > 0 && /trực tiếp|livestream/i.test(title);
+    // Only trust explicit live metadata flags; never infer live state from title text alone.
+    const isLive = raw.liveNow === true || raw.isLive === true;
+    const isReplay = false;
     const author = typeof raw.author === 'string' ? raw.author.trim().slice(0, 200) : '';
     const channelHandle = typeof raw.channelHandle === 'string' && /^@[\w.-]{2,80}$/.test(raw.channelHandle.trim())
       ? raw.channelHandle.trim()
@@ -522,14 +530,197 @@
     };
   }
 
-  function dedupeItems(items) {
-    const seen = new Set();
-    return items.filter((it) => {
-      if (!it || seen.has(it.videoId)) return false;
-      seen.add(it.videoId);
-      return true;
-    });
+  function isCommercialSpam(item) {
+    if (!item || !item.title) return true;
+    return SPAM_REGEX.test(item.title) || COMMERCIAL_SPAM_REGEX.test(item.title);
   }
+
+  function titleFingerprint(title) {
+    return String(title || '')
+      .toLowerCase()
+      .replace(/\[[^\]]*\]|\([^)]*\)/g, ' ')
+      .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 72);
+  }
+
+  function dedupeItems(items) {
+    const seenIds = new Set();
+    const seenTitles = new Set();
+    const out = [];
+    for (const it of items) {
+      if (!it || seenIds.has(it.videoId)) continue;
+      seenIds.add(it.videoId);
+      const fp = titleFingerprint(it.title);
+      if (fp && fp.length >= 12 && seenTitles.has(fp)) continue;
+      if (fp && fp.length >= 12) seenTitles.add(fp);
+      out.push(it);
+    }
+    return out;
+  }
+
+  function readLocalWatchPrefs() {
+    if (!state.personalizeFeed) return { enabled: false, channels: {}, tokens: {} };
+    try {
+      const parsed = JSON.parse(readStorage('thotube_watch_prefs') || '{}');
+      return {
+        enabled: true,
+        channels: parsed.channels && typeof parsed.channels === 'object' ? parsed.channels : {},
+        tokens: parsed.tokens && typeof parsed.tokens === 'object' ? parsed.tokens : {}
+      };
+    } catch (_) {
+      return { enabled: true, channels: {}, tokens: {} };
+    }
+  }
+
+  function recordLocalWatchPref(item) {
+    if (!state.personalizeFeed || !item?.title) return;
+    try {
+      const prefs = readLocalWatchPrefs();
+      const ch = (item.authorId || item.author || '').trim().slice(0, 80);
+      if (ch) prefs.channels[ch] = Math.min(20, (prefs.channels[ch] || 0) + 1);
+      const words = titleFingerprint(item.title).split(' ').filter((w) => w.length >= 3).slice(0, 6);
+      for (const w of words) prefs.tokens[w] = Math.min(20, (prefs.tokens[w] || 0) + 1);
+      const trimMap = (obj, cap) => Object.fromEntries(Object.entries(obj).sort((a, b) => b[1] - a[1]).slice(0, cap));
+      writeStorage('thotube_watch_prefs', JSON.stringify({
+        channels: trimMap(prefs.channels, 25),
+        tokens: trimMap(prefs.tokens, 35)
+      }));
+    } catch (_) {}
+  }
+
+  function clearLocalWatchPrefs() {
+    writeStorage('thotube_watch_prefs', null);
+  }
+
+  function scoreFeedItem(item, category, prefs) {
+    let score = 0;
+    if (!item.isLive) {
+      if (item.lengthSeconds >= 90) score += 45;
+      else if (item.lengthSeconds > 0) score += 22;
+      else if (item.viewCount > 0) score += 8;
+      else score -= 35;
+    }
+    if (VN_DIACRITIC_RX.test(item.title) || VN_DIACRITIC_RX.test(item.author)) score += 22;
+    if (item.viewCount > 0) score += Math.min(12, Math.log10(item.viewCount + 1) * 1.8);
+    if (item.authorAvatar) score += 5;
+    if (item.publishedText) score += 4;
+
+    if (category === 'home' && HOME_MUSIC_ENT_RX.test(item.title)) score += 16;
+    if (category === 'music') {
+      if (MUSIC_RX.test(item.title) || (item.lengthSeconds >= 120 && item.lengthSeconds <= 660)) score += 28;
+      else score -= 12;
+    }
+    if (category === 'karaoke' && KARAOKE_RX.test(item.title)) score += 32;
+    if (category === 'bolero' && /bolero|trữ tình|nhạc vàng|sến/i.test(item.title)) score += 26;
+    if (category === 'nhactre' && /nhạc trẻ|vpop|remix|lofi|top hit/i.test(item.title)) score += 24;
+
+    if (prefs?.enabled) {
+      const chKey = (item.authorId || item.author || '').trim();
+      if (chKey && prefs.channels[chKey]) score += Math.min(18, prefs.channels[chKey] * 4);
+      let tokBonus = 0;
+      for (const w of titleFingerprint(item.title).split(' ')) {
+        if (prefs.tokens[w]) tokBonus += Math.min(6, prefs.tokens[w] * 2);
+      }
+      score += Math.min(24, tokBonus);
+    }
+    return score;
+  }
+
+  function diversifyByChannel(sortedItems) {
+    const remaining = [...sortedItems];
+    const result = [];
+    const counts = new Map();
+    while (remaining.length) {
+      const lastCh = result.length ? (result[result.length - 1].authorId || result[result.length - 1].author || '') : '';
+      const lastBucket = result.length ? (result[result.length - 1]._feedBucket || '') : '';
+      let pickIdx = remaining.findIndex((it) => {
+        const ch = it.authorId || it.author || it.videoId;
+        const diffBucket = !lastBucket || !it._feedBucket || it._feedBucket !== lastBucket;
+        return ch !== lastCh && diffBucket && (counts.get(ch) || 0) < 2;
+      });
+      if (pickIdx < 0) {
+        pickIdx = remaining.findIndex((it) => {
+          const ch = it.authorId || it.author || it.videoId;
+          return ch !== lastCh && (counts.get(ch) || 0) < 2;
+        });
+      }
+      if (pickIdx < 0) {
+        pickIdx = remaining.findIndex((it) => (it.authorId || it.author || it.videoId) !== lastCh);
+      }
+      if (pickIdx < 0) pickIdx = 0;
+      const [picked] = remaining.splice(pickIdx, 1);
+      const chKey = picked.authorId || picked.author || picked.videoId;
+      counts.set(chKey, (counts.get(chKey) || 0) + 1);
+      result.push(picked);
+    }
+    return result;
+  }
+
+  function allocateSmartFeed(rawItems, category = 'home', prefs = null) {
+    const cleanAll = dedupeItems((Array.isArray(rawItems) ? rawItems : []).filter(Boolean));
+    if (!cleanAll.length) return [];
+
+    const filtered = cleanAll.filter((it) => !isCommercialSpam(it));
+    const working = filtered.length >= 4 ? filtered : cleanAll;
+
+    if (category === 'live') {
+      const liveOnly = working
+        .filter((it) => it.isLive)
+        .map((it, i) => ({ it, i, s: scoreFeedItem(it, 'live', prefs) }))
+        .sort((a, b) => b.s - a.s || a.i - b.i)
+        .map((x) => x.it);
+      return diversifyByChannel(liveOnly);
+    }
+
+    const validVod = working.filter((it) => !it.isLive && it.lengthSeconds > 0);
+    const vodPool = validVod.length >= 4
+      ? validVod
+      : working.filter((it) => !it.isLive);
+    const livePool = working.filter((it) => it.isLive);
+
+    const sortWithScore = (arr) => arr
+      .map((it, i) => ({ it, i, s: scoreFeedItem(it, category, prefs) }))
+      .sort((a, b) => b.s - a.s || a.i - b.i)
+      .map((x) => x.it);
+
+    const vodOrdered = diversifyByChannel(sortWithScore(vodPool));
+    const liveOrdered = diversifyByChannel(sortWithScore(livePool));
+
+    if (!vodOrdered.length) return liveOrdered;
+    if (!liveOrdered.length) return vodOrdered;
+
+    // Limit livestream presence to ~10% on Home (1 in ~10) and optional max 1 on other non-live categories.
+    let maxLive = 0;
+    if (category === 'home') {
+      if (vodOrdered.length >= 9) maxLive = Math.max(1, Math.floor((vodOrdered.length / 9)));
+      else if (vodOrdered.length >= 6) maxLive = 1;
+    } else if (vodOrdered.length >= 9) {
+      maxLive = 1;
+    }
+    const chosenLive = liveOrdered.slice(0, maxLive);
+    if (!chosenLive.length) return vodOrdered;
+
+    const mixed = [...vodOrdered];
+    chosenLive.forEach((liveItem, idx) => {
+      // Insert livestreams no earlier than slot 6, spaced ~10 apart, never adjacent to another livestream.
+      let targetIdx = Math.min(mixed.length, 6 + idx * 10);
+      while (targetIdx < mixed.length && (mixed[targetIdx]?.isLive || mixed[targetIdx - 1]?.isLive)) {
+        targetIdx++;
+      }
+      if (!mixed[targetIdx - 1]?.isLive && !mixed[targetIdx]?.isLive) {
+        mixed.splice(targetIdx, 0, liveItem);
+      }
+    });
+    return mixed;
+  }
+
+  window.ThoTubeFeedEngine = {
+    normalizeItem,
+    isCommercialSpam,
+    allocateSmartFeed
+  };
 
   const CATEGORY_PARAMS = {
     home: ['trending', { region: 'VN' }],
@@ -594,7 +785,43 @@
     const [action, params] = CATEGORY_PARAMS[category];
     try {
       const raw = await apiGet(action, params, signal);
-      const items = dedupeItems(raw.map(normalizeItem));
+      let pool = raw.map(normalizeItem).filter(Boolean);
+      const validVodCount = pool.filter((it) => !it.isLive && it.lengthSeconds > 0).length;
+
+      // Supplement Home / Music when upstream trending lacks verified VODs (e.g. returns 0s/live clips).
+      if (category === 'home' && validVodCount < 8) {
+        const extraQueries = [
+          ['mv', 'search', { q: 'mv ca nhạc việt nam mới nhất' }],
+          ['ent', 'search', { q: 'chương trình giải trí hài việt nam' }],
+          ['bolero', 'search', { q: 'bolero trữ tình chọn lọc' }],
+          ['live', 'search', { q: 'trực tiếp giải trí việt nam', features: 'live' }]
+        ];
+        const settled = await Promise.allSettled(extraQueries.map(([, a, p]) => apiGet(a, p, signal)));
+        if (signal.aborted) return;
+        const buckets = settled.map((res, idx) => (res.status === 'fulfilled' && Array.isArray(res.value))
+          ? res.value.map(normalizeItem).filter(Boolean).map((it) => ({ ...it, _feedBucket: extraQueries[idx][0] }))
+          : []);
+        const maxLen = Math.max(0, ...buckets.map((b) => b.length));
+        for (let i = 0; i < maxLen; i++) {
+          for (const b of buckets) {
+            if (b[i]) pool.push(b[i]);
+          }
+        }
+      } else if (category === 'music' && validVodCount < 6) {
+        const extraQueries = [
+          ['mv', 'search', { q: 'mv ca nhạc việt nam hay nhất' }],
+          ['acoustic', 'search', { q: 'nhạc trẻ acoustic việt nam' }]
+        ];
+        const settled = await Promise.allSettled(extraQueries.map(([, a, p]) => apiGet(a, p, signal)));
+        if (signal.aborted) return;
+        settled.forEach((res, idx) => {
+          if (res.status === 'fulfilled' && Array.isArray(res.value)) {
+            pool.push(...res.value.map(normalizeItem).filter(Boolean).map((it) => ({ ...it, _feedBucket: extraQueries[idx][0] })));
+          }
+        });
+      }
+
+      const items = allocateSmartFeed(pool, category, readLocalWatchPrefs());
       if (items.length) return finishFeed(signal, items);
     } catch (_) {
       if (signal.aborted) return;
@@ -1422,6 +1649,7 @@
 
   function playYouTubeVideo(item, { autoplay = true } = {}) {
     if (!item || typeof item.videoId !== 'string' || !VIDEO_ID.test(item.videoId)) return;
+    recordLocalWatchPref(item);
     if (state.playerMode === 'yt' && state.currentVideo?.videoId === item.videoId) {
       if (state.isMinimized) restorePlayer();
       return;
@@ -2823,8 +3051,33 @@
             <button id="addNowBtn" class="btn-primary-sm" type="button">+ Thêm bài đang phát</button>
             <button id="playNextPlBtn" class="btn-glass-sm" type="button">Phát bài tiếp</button>
           </div>
+          <div class="ctrl-row" style="gap:8px;">
+            <button id="togglePersonalizeBtn" class="btn-glass-sm" type="button" style="flex:1;"></button>
+            <button id="clearWatchPrefsBtn" class="btn-glass-sm" type="button">Xóa lịch sử đề xuất</button>
+          </div>
           <div id="plItems" style="display:flex;flex-direction:column;gap:8px;"></div>
         `, () => {
+          const syncPersonalizeBtn = () => {
+            const btn = $('togglePersonalizeBtn');
+            if (!btn) return;
+            btn.textContent = state.personalizeFeed
+              ? 'Đề xuất theo lịch sử máy: Bật'
+              : 'Đề xuất theo lịch sử máy: Tắt';
+            btn.setAttribute('aria-pressed', String(state.personalizeFeed));
+          };
+          $('togglePersonalizeBtn').onclick = () => {
+            state.personalizeFeed = !state.personalizeFeed;
+            writeStorage('thotube_personalize', state.personalizeFeed ? '1' : null);
+            syncPersonalizeBtn();
+            showToast(state.personalizeFeed
+              ? 'Đã bật đề xuất cục bộ (chỉ lưu trên thiết bị)'
+              : 'Đã tắt đề xuất theo lịch sử xem');
+          };
+          $('clearWatchPrefsBtn').onclick = () => {
+            clearLocalWatchPrefs();
+            showToast('Đã xóa lịch sử sở thích cục bộ trên máy');
+          };
+          syncPersonalizeBtn();
           const renderPl = () => {
             els.subModalTitle.textContent = `Danh sách phát (${state.playlist.length})`;
             const wrap = $('plItems');
