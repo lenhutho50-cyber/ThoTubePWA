@@ -117,3 +117,58 @@ test('admin authentication, one-time replacement, revocation and logout', async 
     DB.close();
   }
 });
+
+test('activation worker proxies /api/feed only for active sessions', async () => {
+  const DB = d1();
+  const originalFetch = globalThis.fetch;
+  const originalCaches = globalThis.caches;
+  const cache = new Map();
+  const calls = [];
+  const tasks = [];
+  try {
+    const origin = 'https://thotube.example';
+    const code = makeActivationCode();
+    const codeHash = await hash(normalizeActivationCode(code));
+    await DB.prepare('INSERT INTO activation_codes (slot,code_hash) VALUES (?,?)').bind(1, codeHash).run();
+    const env = { DB, ASSETS: { fetch: async () => new Response('App content') } };
+
+    globalThis.caches = {
+      default: {
+        async match(key) { return cache.get(key.url)?.clone(); },
+        async put(key, response) { cache.set(key.url, response.clone()); }
+      }
+    };
+    globalThis.fetch = async (url) => {
+      calls.push(new URL(url));
+      return Response.json([{ videoId: 'aaaaaaaaaaa', title: 'Karaoke Song', liveNow: false, lengthSeconds: 200 }]);
+    };
+
+    const unauth = await worker.fetch(new Request(origin + '/api/feed?action=search&q=karaoke'), env);
+    assert.equal(unauth.status, 401);
+    assert.equal(calls.length, 0);
+
+    const activated = await worker.fetch(new Request(origin + '/activate', {
+      method: 'POST',
+      headers: { Origin: origin },
+      body: new URLSearchParams({ code })
+    }), env);
+    const cookie = activated.headers.get('set-cookie').split(';')[0];
+
+    const bad = await worker.fetch(new Request(origin + '/api/feed?action=search&q=', { headers: { Cookie: cookie } }), env);
+    assert.equal(bad.status, 400);
+
+    const ctx = { waitUntil: (task) => tasks.push(task) };
+    const ok = await worker.fetch(new Request(origin + '/api/feed?action=search&q=karaoke', { headers: { Cookie: cookie } }), env, ctx);
+    assert.equal(ok.status, 200);
+    assert.deepEqual(await ok.json(), [{ videoId: 'aaaaaaaaaaa', title: 'Karaoke Song', lengthSeconds: 200, isLive: false }]);
+    await Promise.all(tasks);
+
+    const cached = await worker.fetch(new Request(origin + '/api/feed?action=search&q=karaoke', { headers: { Cookie: cookie } }), env, ctx);
+    assert.equal(cached.status, 200);
+    assert.equal(calls.length, 1);
+  } finally {
+    globalThis.fetch = originalFetch;
+    globalThis.caches = originalCaches;
+    DB.close();
+  }
+});

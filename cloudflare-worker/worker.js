@@ -1,7 +1,7 @@
 const DEFAULT_ORIGIN = 'https://yt.chocolatemoo53.com';
-const DEFAULT_CLIENT = 'https://lenhutho50-cyber.github.io';
+const DEFAULT_CLIENT = 'https://lenhutho50-cyber.github.io,https://thotube-activation.lenhutho50.workers.dev';
 const MAX_BYTES = 1_500_000;
-const TIMEOUT_MS = 3900;
+const TIMEOUT_MS = 5500;
 
 function configuredOrigins(value) {
   const origins = [];

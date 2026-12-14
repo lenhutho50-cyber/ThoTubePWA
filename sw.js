@@ -1,5 +1,5 @@
 const CACHE_PREFIX = 'thotube-pwa-';
-const VERSION = '3.0.6';
+const VERSION = '3.1.0';
 const CACHE_NAME = CACHE_PREFIX + 'v' + VERSION;
 const ROOT = new URL('./', self.registration.scope);
 const SHELL = [

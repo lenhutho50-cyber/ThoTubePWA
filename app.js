@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = '3.0.6';
+  const APP_VERSION = '3.1.0';
   const VIDEO_ID = /^[A-Za-z0-9_-]{11}$/;
   const API_CACHE_MS = 120_000;
   const apiCache = new Map();
@@ -76,6 +76,7 @@
     dismissUpdateBtn: $('dismissUpdateBtn'),
     iosInstallBanner: $('iosInstallBanner'),
     dismissInstallBanner: $('dismissInstallBanner'),
+    closeSearchBtn: $('closeSearchBtn'),
     brandHomeBtn: $('brandHomeBtn'),
     searchBarWrap: $('searchBarWrap'),
     searchInput: $('searchInput'),
@@ -83,6 +84,7 @@
     toggleSearchBtn: $('toggleSearchBtn'),
     toggleThemeHeaderBtn: $('toggleThemeHeaderBtn'),
     chipsBar: $('chipsBar'),
+    searchSuggestions: $('searchSuggestions'),
     mainContent: $('mainContent'),
     watchSection: $('watchSection'),
     playerStage: $('playerStage'),
@@ -197,9 +199,11 @@
   function applyTheme(theme) {
     state.theme = theme === 'light' ? 'light' : 'dark';
     document.documentElement.setAttribute('data-theme', state.theme);
+    const bgHex = state.theme === 'dark' ? '#0f0f0f' : '#ffffff';
+    document.documentElement.style.backgroundColor = bgHex;
 
     const meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) meta.content = state.theme === 'dark' ? '#0f0f0f' : '#ffffff';
+    if (meta) meta.content = bgHex;
     els.tileTheme.classList.toggle('highlight', state.theme === 'dark');
     if (state.liveChatOpen && state.currentVideo?.videoId) {
       loadLiveChatIframe(state.currentVideo.videoId);
@@ -262,6 +266,7 @@
     } catch (_) {}
     if (!snapshot) return loadFeed('home');
     if (snapshot.query) {
+      document.body.classList.add('search-mode');
       els.searchBarWrap.classList.remove('hidden');
       els.searchInput.value = snapshot.query;
       await searchVideos(snapshot.query);
@@ -328,14 +333,18 @@
     if (cached && Date.now() - cached.time < API_CACHE_MS) return cached.items;
 
     const endpoint = '/api/v1/' + action + '?' + new URLSearchParams({ region: 'VN', ...params });
+    const sameOriginApi = !state.workerUrl && location.protocol === 'https:' && location.hostname.endsWith('.workers.dev')
+      ? new URL('/api/feed?' + query, location.origin)
+      : null;
     const worker = state.workerUrl && new URL(state.workerUrl);
     if (worker) worker.search = query;
-    const deadline = Date.now() + 6000;
+    const deadline = Date.now() + 10500;
     const attempted = new Set();
     async function trySource(url) {
       if (attempted.has(url) || Date.now() >= deadline) throw new Error('Nguồn video không phản hồi');
       attempted.add(url);
-      const items = await fetchJsonWithTimeout(url, Math.min(url === worker?.href ? 4200 : 2300, deadline - Date.now()), signal);
+      const isPrimary = url === worker?.href || url === sameOriginApi?.href;
+      const items = await fetchJsonWithTimeout(url, Math.min(isPrimary ? 5200 : 4500, deadline - Date.now()), signal);
       if (!Array.isArray(items)) throw new Error('Danh sách không hợp lệ');
       return items;
     }
@@ -345,11 +354,11 @@
       apiCache.set(key, { time: Date.now(), items: limited });
       return limited;
     }
-    for (const url of [worker?.href, ...state.apiInstances.map((host) => new URL(endpoint, host).href)].filter(Boolean).slice(0, 3)) {
+    for (const url of [sameOriginApi?.href, worker?.href, ...state.apiInstances.map((host) => new URL(endpoint, host).href)].filter(Boolean).slice(0, 4)) {
       try { return save(await trySource(url)); } catch (error) { if (signal?.aborted) throw error; }
     }
     try {
-      const list = await fetchJsonWithTimeout('https://api.invidious.io/instances.json?sort_by=health', Math.min(1300, Math.max(1, deadline - Date.now())), signal);
+      const list = await fetchJsonWithTimeout('https://api.invidious.io/instances.json?sort_by=health', Math.min(2000, Math.max(1, deadline - Date.now())), signal);
       for (const [domain, meta] of (Array.isArray(list) ? list : []).filter((entry) => Array.isArray(entry)).slice(0, 8)) {
         if (!meta?.api || meta.type !== 'https' || !/^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$/i.test(domain)) continue;
         const host = 'https://' + domain;
@@ -481,8 +490,142 @@
     finishFeed(signal, fallback, 'Đang hiển thị gợi ý. Bạn có thể tìm kiếm hoặc dán link YouTube.');
   }
 
+  const DEFAULT_SEARCH_SUGGESTIONS = [
+    'karaoke nhạc sống',
+    'nhạc trẻ remix',
+    'bolero trữ tình',
+    'trực tiếp giải trí',
+    'nhạc thiếu nhi',
+    'nhạc thư giãn không lời'
+  ];
+  const AVATAR_COLORS = ['#c026d3', '#dc2626', '#2563eb', '#059669', '#d97706', '#7c3aed', '#0891b2', '#be123c'];
+
+  function channelInitials(name) {
+    const clean = String(name || 'TT').trim();
+    if (!clean) return 'TT';
+    const parts = clean.split(/\s+/).filter(Boolean);
+    return (parts.length >= 2 ? parts[0][0] + parts[1][0] : clean.slice(0, 2)).toUpperCase();
+  }
+
+  function channelColor(name) {
+    let hash = 0;
+    const text = String(name || 'Tho Tube');
+    for (let i = 0; i < text.length; i++) hash = (hash * 31 + text.charCodeAt(i)) | 0;
+    return AVATAR_COLORS[Math.abs(hash) % AVATAR_COLORS.length];
+  }
+
+  function readSearchHistory() {
+    try {
+      const list = JSON.parse(readStorage('thotube_search_history'));
+      if (Array.isArray(list)) {
+        return list.filter((it) => it && typeof it.q === 'string' && it.q.trim()).slice(0, 12);
+      }
+    } catch (_) {}
+    return [];
+  }
+
+  function saveSearchHistory(q, videoId = '') {
+    const clean = String(q || '').trim().slice(0, 200);
+    if (!clean || extractYouTubeId(clean)) return;
+    const prev = readSearchHistory().filter((it) => it.q.toLowerCase() !== clean.toLowerCase());
+    const next = [{ q: clean, videoId: VIDEO_ID.test(videoId) ? videoId : '' }, ...prev].slice(0, 12);
+    writeStorage('thotube_search_history', JSON.stringify(next));
+  }
+
+  function renderSearchSuggestions(filterText = '') {
+    const box = els.searchSuggestions;
+    if (!box) return;
+    box.replaceChildren();
+    const raw = String(filterText || '').trim();
+    const directId = extractYouTubeId(raw);
+    if (directId) {
+      const directBtn = document.createElement('button');
+      directBtn.type = 'button';
+      directBtn.className = 'search-direct-link';
+      directBtn.innerHTML = '<span>▶ Phát ngay video từ link YouTube</span><span>Mở</span>';
+      directBtn.onclick = () => {
+        closeSearchMode();
+        playYouTubeVideo({ videoId: directId, title: 'Video YouTube (' + directId + ')', author: 'Link trực tiếp', isLive: false });
+      };
+      box.append(directBtn);
+    }
+
+    const lower = raw.toLowerCase();
+    const history = readSearchHistory();
+    const rows = [];
+    for (const entry of history) {
+      if (!lower || entry.q.toLowerCase().includes(lower)) rows.push({ ...entry, isHistory: true });
+    }
+    for (const sug of DEFAULT_SEARCH_SUGGESTIONS) {
+      if (rows.length >= 10) break;
+      if ((!lower || sug.toLowerCase().includes(lower)) && !rows.some((r) => r.q.toLowerCase() === sug)) {
+        rows.push({ q: sug, videoId: '', isHistory: false });
+      }
+    }
+
+    for (const entry of rows.slice(0, 10)) {
+      const row = document.createElement('div');
+      row.className = 'search-row';
+
+      const icon = document.createElement('span');
+      icon.className = 'search-row-icon';
+      icon.innerHTML = entry.isHistory
+        ? '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>'
+        : '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>';
+
+      const mainBtn = document.createElement('button');
+      mainBtn.type = 'button';
+      mainBtn.className = 'search-row-main';
+      mainBtn.textContent = entry.q;
+      mainBtn.onclick = () => {
+        els.searchInput.value = entry.q;
+        searchVideos(entry.q);
+        els.searchInput.blur();
+      };
+
+      row.append(icon, mainBtn);
+      if (entry.videoId && VIDEO_ID.test(entry.videoId)) {
+        const thumb = document.createElement('img');
+        thumb.className = 'search-row-thumb';
+        thumb.alt = '';
+        thumb.loading = 'lazy';
+        thumb.src = 'https://i.ytimg.com/vi/' + entry.videoId + '/mqdefault.jpg';
+        row.append(thumb);
+      }
+
+      const fillBtn = document.createElement('button');
+      fillBtn.type = 'button';
+      fillBtn.className = 'search-row-fill';
+      fillBtn.setAttribute('aria-label', 'Điền vào ô tìm kiếm');
+      fillBtn.textContent = '↖';
+      fillBtn.onclick = () => {
+        els.searchInput.value = entry.q;
+        els.searchInput.focus();
+        renderSearchSuggestions(entry.q);
+      };
+      row.append(fillBtn);
+      box.append(row);
+    }
+  }
+
+  function openSearchMode() {
+    document.body.classList.add('search-mode');
+    els.searchBarWrap.classList.remove('hidden');
+    els.searchSuggestions.classList.remove('hidden');
+    renderSearchSuggestions(els.searchInput.value);
+    els.searchInput.focus();
+  }
+
+  function closeSearchMode(clearQuery = false) {
+    document.body.classList.remove('search-mode');
+    els.searchBarWrap.classList.add('hidden');
+    els.searchSuggestions.classList.add('hidden');
+    if (clearQuery) els.searchInput.value = '';
+  }
+
   async function searchVideos(query) {
     const q = String(query || '').trim().slice(0, 200);
+    els.searchSuggestions.classList.add('hidden');
     if (!q) return loadFeed('home');
     const id = extractYouTubeId(q);
     if (id) {
@@ -496,9 +639,23 @@
     try {
       const raw = await apiGet('search', { q }, signal);
       const items = dedupeItems(raw.map(normalizeItem));
+      if (items.length) saveSearchHistory(q, items[0].videoId);
       finishFeed(signal, items, items.length ? '' : 'Không tìm thấy kết quả cho “' + q + '”.');
     } catch (_) {
       finishFeed(signal, [], 'Tạm chưa tải được tìm kiếm. Bạn vẫn có thể dán link YouTube.');
+      if (!signal.aborted) {
+        const retryCard = document.createElement('div');
+        retryCard.className = 'feed-retry-card';
+        const msg = document.createElement('span');
+        msg.textContent = 'Nguồn tìm kiếm phản hồi chậm. Nhấn thử lại hoặc dán trực tiếp link YouTube vào ô tìm kiếm.';
+        const retryBtn = document.createElement('button');
+        retryBtn.type = 'button';
+        retryBtn.className = 'btn-primary-sm';
+        retryBtn.textContent = 'Thử tải lại';
+        retryBtn.onclick = () => searchVideos(q);
+        retryCard.append(msg, retryBtn);
+        els.videoGrid.append(retryCard);
+      }
     }
   }
 
@@ -533,7 +690,7 @@
       const card = document.createElement('button');
       card.className = 'video-card';
       card.type = 'button';
-      card.innerHTML = '<div class="thumb-wrap"><img alt=""></div><div class="video-info"><h3 class="video-card-title"></h3><div class="video-card-meta"></div></div>';
+      card.innerHTML = '<div class="thumb-wrap"><img alt=""></div><div class="video-info"><span class="channel-avatar" aria-hidden="true"></span><div class="video-text"><h3 class="video-card-title"></h3><div class="video-card-meta"></div></div></div>';
       const img = card.querySelector('img');
       img.loading = renderedCount < 2 ? 'eager' : 'lazy';
       img.decoding = 'async';
@@ -546,6 +703,9 @@
         badge.textContent = duration;
         card.firstElementChild.append(badge);
       }
+      const avatar = card.querySelector('.channel-avatar');
+      avatar.textContent = channelInitials(item.author || item.title);
+      avatar.style.background = channelColor(item.author || item.videoId);
       card.querySelector('.video-card-title').textContent = item.title;
       card.querySelector('.video-card-meta').textContent = [item.author, item.viewText, item.publishedText].filter(Boolean).join(' · ') || 'Tho Tube';
       card.onclick = () => playYouTubeVideo(item);
@@ -1589,23 +1749,46 @@
     };
 
     els.brandHomeBtn.onclick = () => {
-      els.searchBarWrap.classList.add('hidden');
+      closeSearchMode(true);
       if (state.currentVideo && !state.isMinimized) minimizePlayer();
       loadFeed('home');
+    };
 
+    els.closeSearchBtn.onclick = () => {
+      closeSearchMode(true);
+      if (feedView.startsWith('search:')) loadFeed('home');
     };
 
     els.toggleSearchBtn.onclick = () => {
-      els.searchBarWrap.classList.toggle('hidden');
-      if (!els.searchBarWrap.classList.contains('hidden')) {
-        els.searchInput.focus();
+      if (els.searchBarWrap.classList.contains('hidden')) {
+        openSearchMode();
+      } else if (!els.searchSuggestions.classList.contains('hidden') && els.searchInput.value.trim()) {
+        searchVideos(els.searchInput.value);
+        els.searchInput.blur();
+      } else {
+        closeSearchMode();
       }
     };
 
     els.clearSearchBtn.onclick = () => {
       els.searchInput.value = '';
+      els.searchSuggestions.classList.remove('hidden');
+      renderSearchSuggestions('');
       els.searchInput.focus();
     };
+
+    els.searchInput.addEventListener('focus', () => {
+      if (document.body.classList.contains('search-mode')) {
+        els.searchSuggestions.classList.remove('hidden');
+        renderSearchSuggestions(els.searchInput.value);
+      }
+    });
+
+    els.searchInput.addEventListener('input', () => {
+      if (!els.searchSuggestions.classList.contains('hidden')) {
+        renderSearchSuggestions(els.searchInput.value);
+      }
+    });
 
     els.searchInput.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') {
@@ -1618,7 +1801,10 @@
     els.toggleThemeHeaderBtn.onclick = toggleTheme;
 
     document.querySelectorAll('.chip').forEach((chip) => {
-      chip.onclick = () => loadFeed(chip.dataset.cat);
+      chip.onclick = () => {
+        els.searchSuggestions.classList.add('hidden');
+        loadFeed(chip.dataset.cat);
+      };
     });
 
     els.loadMoreBtn.onclick = () => {
@@ -1852,8 +2038,7 @@
     els.closeFunctionsBtn.onclick = () => els.functionsModal.classList.add('hidden');
     els.modalQuickSearchBtn.onclick = () => {
       els.functionsModal.classList.add('hidden');
-      els.searchBarWrap.classList.remove('hidden');
-      els.searchInput.focus();
+      openSearchMode();
     };
     els.toggleBgInfoBtn.onclick = () => showToast('Phát nền hoạt động tự động khi phát Nhạc Tệp iPhone');
 
@@ -1911,9 +2096,11 @@
       item.onclick = () => {
         const tab = item.dataset.tab;
         if (tab === 'home') {
+          closeSearchMode();
           if (state.currentVideo && !state.isMinimized) minimizePlayer();
           loadFeed('home');
         } else if (tab === 'live') {
+          closeSearchMode();
           if (state.currentVideo && !state.isMinimized) minimizePlayer();
           loadFeed('live');
         } else if (tab === 'playlist') {

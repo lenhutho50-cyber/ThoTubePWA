@@ -107,12 +107,11 @@ button, input { font-family: inherit; }
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 8px;
   height: 48px;
   min-height: 48px;
   padding: 0 12px;
   background: var(--bg);
-  border-bottom: 1px solid var(--border);
   z-index: 20;
 }
 
@@ -126,8 +125,8 @@ button, input { font-family: inherit; }
 }
 
 .brand-logo {
-  width: 36px;
-  height: 36px;
+  width: 34px;
+  height: 34px;
   object-fit: contain;
 }
 
@@ -136,10 +135,14 @@ button, input { font-family: inherit; }
   display: flex;
   align-items: center;
   background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 20px;
-  padding: 0 8px 0 12px;
-  height: 36px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  padding: 0 8px 0 14px;
+  height: 38px;
+}
+
+.search-wrap:focus-within {
+  border-color: var(--border);
 }
 
 .search-wrap input {
@@ -148,7 +151,7 @@ button, input { font-family: inherit; }
   outline: none;
   background: transparent;
   color: var(--text);
-  font-size: 14px;
+  font-size: 16px;
   min-width: 0;
 }
 
@@ -164,12 +167,13 @@ button, input { font-family: inherit; }
 .top-actions {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 2px;
+  flex-shrink: 0;
 }
 
 .icon-btn {
-  width: 36px;
-  height: 36px;
+  width: 38px;
+  height: 38px;
   border-radius: 50%;
   border: 0;
   background: transparent;
@@ -185,10 +189,9 @@ button, input { font-family: inherit; }
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 8px 12px;
+  padding: 4px 12px 10px;
   overflow-x: auto;
   scrollbar-width: none;
-  border-bottom: 1px solid var(--border);
   background: var(--bg);
   flex-shrink: 0;
 }
@@ -200,9 +203,9 @@ button, input { font-family: inherit; }
 .chip {
   flex-shrink: 0;
   border: 0;
-  border-radius: 10px;
-  padding: 7px 13px;
-  font-size: 13px;
+  border-radius: 8px;
+  padding: 6px 12px;
+  font-size: 13.5px;
   font-weight: 600;
   background: var(--surface);
   color: var(--text);
@@ -220,7 +223,7 @@ button, input { font-family: inherit; }
   min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
-  padding-bottom: calc(64px + var(--bot-safe));
+  padding-bottom: calc(84px + var(--bot-safe));
   -webkit-overflow-scrolling: touch;
 }
 
@@ -1440,3 +1443,261 @@ html, body { overflow: hidden; }
 }
 
 .approved-link { display: inline-flex; align-items: center; justify-content: center; text-decoration: none; }
+
+/* ---- YouTube iOS 26 / iPhone 17 Polish ---- */
+:root {
+  --glass-pill-bg: rgba(24, 24, 29, 0.78);
+  --glass-pill-border: rgba(255, 255, 255, 0.14);
+  --glass-pill-shadow: 0 10px 32px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  --glass-active-bg: rgba(255, 255, 255, 0.14);
+}
+html[data-theme="light"] {
+  --glass-pill-bg: rgba(255, 255, 255, 0.8);
+  --glass-pill-border: rgba(0, 0, 0, 0.08);
+  --glass-pill-shadow: 0 8px 28px rgba(0, 0, 0, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.85);
+  --glass-active-bg: rgba(0, 0, 0, 0.07);
+}
+@media (prefers-color-scheme: light) {
+  html:not([data-theme]) {
+    --glass-pill-bg: rgba(255, 255, 255, 0.8);
+    --glass-pill-border: rgba(0, 0, 0, 0.08);
+    --glass-pill-shadow: 0 8px 28px rgba(0, 0, 0, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.85);
+    --glass-active-bg: rgba(0, 0, 0, 0.07);
+  }
+}
+
+.chip { min-height: 34px; }
+.icon-btn { min-width: 40px; min-height: 40px; }
+
+/* Search Mode Header & Suggestions Overlay */
+body.search-mode .brand-btn,
+body.search-mode #toggleThemeHeaderBtn {
+  display: none;
+}
+body.search-mode .search-back-btn {
+  display: flex;
+  flex-shrink: 0;
+  margin-left: -4px;
+}
+
+.search-suggestions {
+  position: fixed;
+  top: calc(var(--top-safe) + 48px);
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 40;
+  background: var(--bg);
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  padding: 6px var(--right-safe) calc(24px + var(--bot-safe)) var(--left-safe);
+}
+
+.search-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 50px;
+  padding: 6px 12px;
+  background: transparent;
+  border: 0;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.search-row:active {
+  background: var(--surface);
+}
+.search-row-icon {
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  flex-shrink: 0;
+}
+.search-row-main {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 15px;
+  font-weight: 500;
+  text-align: left;
+  padding: 6px 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.search-row-thumb {
+  width: 48px;
+  height: 28px;
+  border-radius: 4px;
+  object-fit: cover;
+  flex-shrink: 0;
+  background: var(--surface);
+}
+.search-row-fill {
+  width: 38px;
+  height: 38px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--muted);
+  font-size: 18px;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+.search-direct-link {
+  margin: 8px 12px 12px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: rgba(239, 68, 68, 0.14);
+  border: 1px solid rgba(239, 68, 68, 0.38);
+  color: var(--text);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: calc(100% - 24px);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+/* YouTube iOS Feed Cards */
+.video-grid {
+  gap: 6px;
+}
+.video-info {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 11px 12px 14px;
+}
+.channel-avatar {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  font-size: 13.5px;
+  font-weight: 700;
+  color: #fff;
+  margin-top: 2px;
+  letter-spacing: -0.02em;
+}
+.video-text {
+  flex: 1;
+  min-width: 0;
+}
+.video-card-title {
+  font-size: 14.5px;
+  font-weight: 600;
+  line-height: 1.32;
+}
+.video-card-meta {
+  margin-top: 3px;
+  font-size: 12.5px;
+}
+.feed-retry-card {
+  margin: 12px;
+  padding: 16px;
+  border-radius: 14px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  font-size: 13.5px;
+  color: var(--muted);
+}
+
+/* Watch Action Strip Scroll Cue */
+.watch-quick-actions {
+  padding-right: 16px;
+  -webkit-mask-image: linear-gradient(90deg, #000 92%, transparent 100%);
+  mask-image: linear-gradient(90deg, #000 92%, transparent 100%);
+}
+
+/* Floating iOS 26 Liquid Glass Bottom Navigation Pill */
+.bottom-nav {
+  left: max(14px, var(--left-safe));
+  right: max(14px, var(--right-safe));
+  max-width: 440px;
+  margin-inline: auto;
+  bottom: max(10px, calc(var(--bot-safe) - 10px));
+  height: 58px;
+  padding: 4px 6px;
+  border-top: 0;
+  border-radius: 999px;
+  background: var(--glass-pill-bg);
+  border: 1px solid var(--glass-pill-border);
+  box-shadow: var(--glass-pill-shadow);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  backdrop-filter: blur(24px) saturate(180%);
+}
+.bottom-nav .nav-item {
+  height: 100%;
+  border-radius: 999px;
+  padding: 2px 2px;
+  gap: 2px;
+  font-size: clamp(9.5px, 2.6vw, 11.5px);
+}
+.bottom-nav .nav-item.active {
+  background: var(--glass-active-bg);
+}
+.bottom-nav .floating-menu-btn {
+  width: auto;
+  height: 100%;
+  right: auto;
+  bottom: auto;
+}
+
+.mini-player-bar {
+  left: max(14px, var(--left-safe));
+  right: max(14px, var(--right-safe));
+  max-width: 440px;
+  margin-inline: auto;
+  bottom: calc(max(10px, calc(var(--bot-safe) - 10px)) + 66px);
+  border-radius: 18px;
+  background: var(--glass-pill-bg);
+  border: 1px solid var(--glass-pill-border);
+  box-shadow: var(--glass-pill-shadow);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  backdrop-filter: blur(24px) saturate(180%);
+}
+.watch-section.is-mini {
+  bottom: calc(max(10px, calc(var(--bot-safe) - 10px)) + 128px);
+}
+.collapsed-chat-bar {
+  left: max(14px, var(--left-safe));
+  right: max(14px, var(--right-safe));
+  max-width: 440px;
+  margin-inline: auto;
+  bottom: calc(max(10px, calc(var(--bot-safe) - 10px)) + 66px);
+}
+.toast {
+  bottom: calc(max(10px, calc(var(--bot-safe) - 10px)) + 70px);
+}
+body.has-mini-player .main-content {
+  padding-bottom: calc(140px + var(--bot-safe));
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .bottom-nav, .mini-player-bar {
+    background: var(--surface);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}

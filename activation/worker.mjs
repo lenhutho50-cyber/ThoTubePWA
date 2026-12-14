@@ -3,6 +3,9 @@ import { normalizeActivationCode } from './code-format.mjs';
 import { reply, redirect, hex, hash, readForm, rateLimited, cookieValue, sameOrigin } from './http.mjs';
 
 const COOKIE = '__Host-thotube_session';
+const DEFAULT_FEED_ORIGIN = 'https://yt.chocolatemoo53.com';
+const FEED_MAX_BYTES = 1_500_000;
+const FEED_TIMEOUT_MS = 5500;
 const PUBLIC_FILES = new Set([
   '/manifest.webmanifest', '/sw.js', '/icons/apple-touch-icon.png',
   '/icons/favicon.png', '/icons/icon-192.png', '/icons/icon-512.png', '/icons/thotube-logo.webp',
@@ -84,8 +87,141 @@ function privateAsset(response) {
   return new Response(response.body, { status: response.status, headers });
 }
 
+function feedOrigins(value = DEFAULT_FEED_ORIGIN) {
+  const origins = [];
+  for (const candidate of String(value).split(',')) {
+    try {
+      const url = new URL(candidate.trim());
+      if (url.protocol === 'https:' && url.href === url.origin + '/'
+          && !url.port && /^(?:[a-z0-9-]+\.)+[a-z]{2,}$/i.test(url.hostname)) {
+        origins.push(url.origin);
+      }
+    } catch (_) {}
+  }
+  return [...new Set(origins)].slice(0, 3);
+}
+
+function buildFeedQuery(params) {
+  const action = params.get('action') || '';
+  if (!['search', 'trending', 'video'].includes(action)) return null;
+  const region = (params.get('region') || 'VN').toUpperCase();
+  if (!/^[A-Z]{2}$/.test(region)) return null;
+  const query = new URLSearchParams({ region });
+  let path = '/api/v1/' + action;
+  if (action === 'video') {
+    const id = params.get('id') || '';
+    if (!/^[\w-]{11}$/.test(id)) return null;
+    path = '/api/v1/videos/' + id;
+  } else if (action === 'search') {
+    const q = (params.get('q') || '').trim();
+    if (!q || q.length > 200) return null;
+    query.set('q', q);
+    query.set('type', 'video');
+    const features = params.get('features');
+    if (features && features !== 'live') return null;
+    if (features) query.set('features', features);
+  } else if (params.has('type')) {
+    const type = params.get('type');
+    if (!['Music', 'Gaming', 'Movies'].includes(type)) return null;
+    query.set('type', type);
+  }
+  return { action, target: path + '?' + query };
+}
+
+async function boundedFeedJson(upstream) {
+  if (!upstream.ok || !/^application\/(?:[\w.+-]+\+)?json\b/i.test(upstream.headers.get('content-type') || '')
+      || Number(upstream.headers.get('content-length')) > FEED_MAX_BYTES || !upstream.body) {
+    await upstream.body?.cancel();
+    throw new Error('Invalid upstream response');
+  }
+  const reader = upstream.body.getReader();
+  const decoder = new TextDecoder();
+  const pieces = [];
+  let size = 0;
+  try {
+    while (true) {
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      size += chunk.value.byteLength;
+      if (size > FEED_MAX_BYTES) {
+        await reader.cancel();
+        throw new Error('Upstream body too large');
+      }
+      pieces.push(decoder.decode(chunk.value, { stream: true }));
+    }
+    pieces.push(decoder.decode());
+    return JSON.parse(pieces.join(''));
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+function feedVideoMetadata(item) {
+  if (!item || typeof item.videoId !== 'string' || !/^[\w-]{11}$/.test(item.videoId)
+      || typeof item.title !== 'string') return null;
+  const result = {};
+  for (const key of ['videoId', 'title', 'author', 'publishedText', 'viewText', 'viewCountText']) {
+    if (typeof item[key] === 'string') result[key] = item[key].slice(0, key === 'title' ? 500 : 200);
+  }
+  for (const key of ['lengthSeconds', 'viewCount']) {
+    if (typeof item[key] === 'number' && Number.isFinite(item[key])) result[key] = item[key];
+  }
+  result.isLive = item.liveNow === true || item.isLive === true;
+  return result;
+}
+
+async function handleFeedProxy(url, env, ctx) {
+  if (url.search.length > 1600 || url.searchParams.has('upstream')) {
+    return Response.json({ error: 'Invalid request' }, { status: 400, headers: { 'cache-control': 'no-store' } });
+  }
+  const query = buildFeedQuery(url.searchParams);
+  if (!query) {
+    return Response.json({ error: 'Invalid parameters' }, { status: 400, headers: { 'cache-control': 'no-store' } });
+  }
+  const cache = globalThis.caches?.default;
+  const origins = feedOrigins(env.INVIDIOUS_ORIGINS || DEFAULT_FEED_ORIGIN);
+  const cacheUrl = new URL('/cache/v3' + query.target, url.origin);
+  cacheUrl.searchParams.set('sources', origins.join(','));
+  const cacheKey = new Request(cacheUrl);
+  const hit = await cache?.match(cacheKey).catch(() => null);
+  if (hit) return hit;
+
+  const deadline = Date.now() + FEED_TIMEOUT_MS;
+  let payload = null;
+  for (const origin of origins) {
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) break;
+    try {
+      const upstream = await fetch(new URL(query.target, origin), {
+        headers: { Accept: 'application/json' },
+        signal: AbortSignal.timeout(Math.min(3500, remaining)),
+        redirect: 'error'
+      });
+      const data = await boundedFeedJson(upstream);
+      if (query.action === 'video') {
+        const item = feedVideoMetadata(data);
+        if (item) { payload = item; break; }
+      } else if (Array.isArray(data)) {
+        payload = data.slice(0, 100).map(feedVideoMetadata).filter(Boolean);
+        break;
+      }
+    } catch (_) {}
+  }
+  if (!payload) {
+    return Response.json({ error: 'Video source unavailable' }, { status: 502, headers: { 'cache-control': 'no-store' } });
+  }
+  const result = Response.json(payload, {
+    headers: {
+      'cache-control': 'public, max-age=' + (query.action === 'trending' ? 120 : 60),
+      'x-content-type-options': 'nosniff'
+    }
+  });
+  if (cache && ctx) ctx.waitUntil(cache.put(cacheKey, result.clone()).catch(() => {}));
+  return result;
+}
+
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
     try {
       if (url.pathname === '/activate' && request.method === 'POST') return await redeem(request, env, url);
@@ -100,6 +236,7 @@ export default {
         }
         return reply('Activation required', { status: 401 });
       }
+      if (url.pathname === '/api/feed') return await handleFeedProxy(url, env, ctx);
       return privateAsset(await env.ASSETS.fetch(request));
     } catch (_) {
       return activationPage(messages.unavailable, 503);
