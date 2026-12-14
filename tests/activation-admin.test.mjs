@@ -166,6 +166,45 @@ test('activation worker proxies /api/feed only for active sessions', async () =>
     const cached = await worker.fetch(new Request(origin + '/api/feed?action=search&q=karaoke', { headers: { Cookie: cookie } }), env, ctx);
     assert.equal(cached.status, 200);
     assert.equal(calls.length, 1);
+
+    globalThis.fetch = async (url) => {
+      const u = new URL(url);
+      if (u.pathname.startsWith('/api/v1/trending')) {
+        return Response.json([{
+          videoId: 'bbbbbbbbbbb',
+          title: 'Trending Live',
+          author: 'Live Channel',
+          authorId: 'UCWaqRVpfdjpR_nRRWe6vbog',
+          authorUrl: '/@livechannel',
+          authorThumbnails: [{ url: 'https://yt-comp1.chocolatemoo53.com/ggpht/a=s48', width: 48 }],
+          viewCount: 0,
+          published: Math.floor(Date.now() / 1000),
+          publishedText: '0 giây trước',
+          lengthSeconds: 0,
+          liveNow: false
+        }]);
+      }
+      return Response.json({
+        videoId: 'bbbbbbbbbbb',
+        title: 'Trending Live',
+        author: 'Live Channel',
+        authorId: 'UCWaqRVpfdjpR_nRRWe6vbog',
+        authorUrl: '/@livechannel',
+        authorThumbnails: [{ url: 'https://yt-comp1.chocolatemoo53.com/ggpht/a=s176', width: 176 }],
+        viewCount: 13619,
+        published: 1797206400 * 1000,
+        liveNow: true,
+        lengthSeconds: 0
+      });
+    };
+    const enriched = await worker.fetch(new Request(origin + '/api/feed?action=trending', { headers: { Cookie: cookie } }), env, ctx);
+    assert.equal(enriched.status, 200);
+    const enrichedJson = await enriched.json();
+    assert.equal(enrichedJson[0].viewCount, 13619);
+    assert.equal(enrichedJson[0].published, 1797206400);
+    assert.equal(enrichedJson[0].channelHandle, '@livechannel');
+    assert.equal(enrichedJson[0].authorAvatar, 'https://yt-comp1.chocolatemoo53.com/ggpht/a=s176');
+    assert.equal(enrichedJson[0].isLive, true);
   } finally {
     globalThis.fetch = originalFetch;
     globalThis.caches = originalCaches;

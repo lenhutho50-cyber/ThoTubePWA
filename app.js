@@ -339,7 +339,7 @@
     if (signal?.aborted) throw signal.reason;
     if (cached && Date.now() - cached.time < API_CACHE_MS) return cached.items;
 
-    const endpoint = '/api/v1/' + action + '?' + new URLSearchParams({ region: 'VN', ...params });
+    const endpoint = '/api/v1/' + action + '?' + new URLSearchParams({ region: 'VN', hl: 'vi', ...params });
     const sameOriginApi = !state.workerUrl && location.protocol === 'https:' && location.hostname.endsWith('.workers.dev')
       ? new URL('/api/feed?' + query, location.origin)
       : null;
@@ -390,29 +390,129 @@
     return h > 0 ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
   }
 
-  function formatViews(raw) {
-    if (raw.viewText) return raw.viewText;
-    if (raw.viewCountText) return raw.viewCountText;
-    const n = Number(raw.viewCount);
-    if (!Number.isFinite(n) || n <= 0) return '';
-    if (n >= 1000000) return `${(n / 1000000).toFixed(1).replace('.0', '')} Tr lượt xem`;
-    if (n >= 1000) return `${Math.round(n / 1000)} N lượt xem`;
-    return `${n} lượt xem`;
+  const AVATAR_HOST_ALLOW = /^(?:(?:[\w-]+\.)*chocolatemoo53\.com|yt3\.ggpht\.com|[\w-]+\.googleusercontent\.com|i\.ytimg\.com)$/i;
+  const avatarCache = new Map();
+  try {
+    const savedAvatars = JSON.parse(readStorage('thotube_avatar_cache') || '{}');
+    if (savedAvatars && typeof savedAvatars === 'object') {
+      for (const [k, v] of Object.entries(savedAvatars).slice(0, 100)) {
+        if (typeof v === 'string' && v.startsWith('https://')) avatarCache.set(k, v);
+      }
+    }
+  } catch (_) {}
+
+  function persistAvatarCache() {
+    try {
+      const obj = {};
+      for (const [k, v] of [...avatarCache.entries()].slice(-100)) obj[k] = v;
+      writeStorage('thotube_avatar_cache', JSON.stringify(obj));
+    } catch (_) {}
+  }
+
+  function safeAvatarUrl(raw) {
+    const candidates = [];
+    if (typeof raw?.authorAvatar === 'string') candidates.push({ url: raw.authorAvatar, width: 100 });
+    if (Array.isArray(raw?.authorThumbnails)) {
+      for (const t of raw.authorThumbnails) {
+        if (t && typeof t.url === 'string') candidates.push({ url: t.url, width: Number(t.width) || 0 });
+      }
+    }
+    const valid = [];
+    for (const c of candidates) {
+      try {
+        const u = new URL(c.url);
+        if (u.protocol === 'https:' && AVATAR_HOST_ALLOW.test(u.hostname)) valid.push({ url: u.href, width: c.width });
+      } catch (_) {}
+    }
+    if (!valid.length) return '';
+    valid.sort((a, b) => a.width - b.width);
+    return (valid.find((x) => x.width >= 72) || valid[valid.length - 1]).url;
+  }
+
+  function resolveChannelAvatar(raw) {
+    const id = typeof raw?.authorId === 'string' && /^[\w-]{6,40}$/.test(raw.authorId) ? raw.authorId : '';
+    const direct = safeAvatarUrl(raw);
+    if (direct && id) {
+      if (avatarCache.get(id) !== direct) {
+        if (avatarCache.size >= 250) avatarCache.delete(avatarCache.keys().next().value);
+        avatarCache.set(id, direct);
+        persistAvatarCache();
+      }
+      return direct;
+    }
+    if (direct) return direct;
+    return id ? (avatarCache.get(id) || '') : '';
+  }
+
+  function formatCompactVi(n) {
+    if (n >= 1_000_000_000) return `${(n / 1_000_000_000).toFixed(1).replace(/\.0$/, '').replace('.', ',')} Tỷ`;
+    if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, '').replace('.', ',')} Tr`;
+    if (n >= 100_000) return `${Math.round(n / 1000)} N`;
+    if (n >= 1_000) return `${(n / 1_000).toFixed(1).replace(/\.0$/, '').replace('.', ',')} N`;
+    return `${Math.round(n)}`;
+  }
+
+  function formatViews(raw, isLive = false) {
+    const n = Number(raw?.viewCount);
+    if (Number.isFinite(n) && n > 0) {
+      return isLive ? `${formatCompactVi(n)} người đang xem` : `${formatCompactVi(n)} lượt xem`;
+    }
+    if (isLive) return 'Đang phát trực tiếp';
+    if (typeof raw?.viewText === 'string' && /^[\d,.]+\s*(?:N|Tr|Tỷ)?\s*lượt xem$|^Đang phát trực tiếp$/i.test(raw.viewText.trim())) {
+      return raw.viewText.trim();
+    }
+    return '';
+  }
+
+  function formatPublishedTime(raw, isLive = false) {
+    if (isLive) return '';
+    const n = Number(raw?.published);
+    const nowSec = Math.floor(Date.now() / 1000);
+    if (Number.isFinite(n) && n > 0) {
+      const sec = n > 1e12 ? Math.floor(n / 1000) : Math.floor(n);
+      if (sec >= 1104537600 && sec <= nowSec + 300) {
+        const diff = Math.max(0, nowSec - sec);
+        const suspiciousZero = diff < 900 && (!Number(raw?.viewCount) || Number(raw?.viewCount) <= 0);
+        if (!suspiciousZero && diff >= 60) {
+          if (diff < 3600) return `${Math.floor(diff / 60)} phút trước`;
+          if (diff < 86400) return `${Math.floor(diff / 3600)} giờ trước`;
+          if (diff < 2592000) return `${Math.floor(diff / 86400)} ngày trước`;
+          if (diff < 31536000) return `${Math.floor(diff / 2592000)} tháng trước`;
+          return `${Math.floor(diff / 31536000)} năm trước`;
+        }
+      }
+    }
+    if (typeof raw?.publishedText === 'string') {
+      const clean = raw.publishedText.trim();
+      if (/^[1-9]\d*\s+(?:phút|giờ|ngày|tuần|tháng|năm)\s+trước$/i.test(clean)) return clean;
+    }
+    return '';
   }
 
   function normalizeItem(raw) {
     if (!raw || typeof raw.videoId !== 'string' || !VIDEO_ID.test(raw.videoId)) return null;
     const title = typeof raw.title === 'string' ? raw.title.trim().slice(0, 500) : '';
     if (!title || SPAM_REGEX.test(title)) return null;
-    const isLive = raw.liveNow === true || raw.isLive === true || (raw.lengthSeconds === 0 && /trực tiếp|live/i.test(title));
+    const lengthSeconds = Number(raw.lengthSeconds || 0);
+    const isLive = raw.liveNow === true || raw.isLive === true || (lengthSeconds === 0 && !Number(raw.viewCount) && /trực tiếp|livestream|\blive\b/i.test(title));
+    const isReplay = !isLive && lengthSeconds > 0 && /trực tiếp|livestream/i.test(title);
+    const author = typeof raw.author === 'string' ? raw.author.trim().slice(0, 200) : '';
+    const channelHandle = typeof raw.channelHandle === 'string' && /^@[\w.-]{2,80}$/.test(raw.channelHandle.trim())
+      ? raw.channelHandle.trim()
+      : (typeof raw.authorUrl === 'string' && raw.authorUrl.startsWith('/@') ? raw.authorUrl.slice(1, 81) : '');
     return {
       videoId: raw.videoId,
       title,
-      author: typeof raw.author === 'string' ? raw.author.slice(0, 200) : '',
+      author,
+      authorId: typeof raw.authorId === 'string' ? raw.authorId : '',
+      channelHandle,
+      authorAvatar: resolveChannelAvatar(raw),
       isLive,
-      lengthSeconds: Number(raw.lengthSeconds || 0),
-      viewText: formatViews(raw),
-      publishedText: raw.publishedText || ''
+      isReplay,
+      lengthSeconds,
+      viewCount: Number.isFinite(Number(raw.viewCount)) ? Number(raw.viewCount) : 0,
+      viewText: formatViews(raw, isLive),
+      publishedText: formatPublishedTime(raw, isLive)
     };
   }
 
@@ -695,6 +795,79 @@
     return null;
   }
 
+  function isInPlaylist(videoId) {
+    return state.playlist.some((p) => p.videoId === videoId);
+  }
+
+  function togglePlaylistItem(item) {
+    if (!item || !VIDEO_ID.test(item.videoId)) return false;
+    const idx = state.playlist.findIndex((p) => p.videoId === item.videoId);
+    if (idx >= 0) {
+      state.playlist.splice(idx, 1);
+      savePlaylist();
+      showToast('Đã bỏ khỏi danh sách phát');
+      return false;
+    }
+    state.playlist.unshift({ videoId: item.videoId, title: item.title, author: item.author, isLive: !!item.isLive });
+    savePlaylist();
+    showToast('Đã lưu vào danh sách phát');
+    return true;
+  }
+
+  function syncBookmarkButton(btn, saved) {
+    if (!btn) return;
+    btn.classList.toggle('is-saved', saved);
+    btn.setAttribute('aria-pressed', String(saved));
+    btn.setAttribute('aria-label', saved ? 'Bỏ lưu khỏi danh sách' : 'Lưu vào danh sách');
+    btn.innerHTML = saved
+      ? '<svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path d="M6 3h12a1 1 0 0 1 1 1v17l-7-4-7 4V4a1 1 0 0 1 1-1z"/></svg>'
+      : '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21l-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>';
+  }
+
+  function openCardActionMenu(item, saveBtn) {
+    const ytUrl = `https://www.youtube.com/watch?v=${encodeURIComponent(item.videoId)}`;
+    const saved = isInPlaylist(item.videoId);
+    openSubModal(item.title, `
+      <div class="card-menu-list">
+        <button id="cmPlay" class="studio-action card-menu-btn" type="button">Phát ngay trong Tho Tube</button>
+        <button id="cmSave" class="studio-action card-menu-btn" type="button">${saved ? 'Bỏ lưu khỏi Danh sách phát' : 'Lưu vào Danh sách phát'}</button>
+        <button id="cmShare" class="studio-action card-menu-btn" type="button">Chia sẻ liên kết</button>
+        <button id="cmCopy" class="studio-action card-menu-btn" type="button">Sao chép liên kết YouTube</button>
+        <a id="cmOpenYt" class="studio-action approved-link card-menu-btn" href="${ytUrl}" target="_blank" rel="noopener noreferrer">Mở video trên YouTube</a>
+      </div>
+    `, () => {
+      $('cmPlay').onclick = () => {
+        els.subModal.classList.add('hidden');
+        playYouTubeVideo(item);
+      };
+      $('cmSave').onclick = () => {
+        const nowSaved = togglePlaylistItem(item);
+        syncBookmarkButton(saveBtn, nowSaved);
+        els.subModal.classList.add('hidden');
+      };
+      $('cmShare').onclick = async () => {
+        try {
+          if (navigator.share) {
+            await navigator.share({ title: item.title, url: ytUrl });
+          } else {
+            await navigator.clipboard.writeText(ytUrl);
+            showToast('Đã sao chép liên kết để chia sẻ');
+          }
+        } catch (_) {}
+        els.subModal.classList.add('hidden');
+      };
+      $('cmCopy').onclick = async () => {
+        try {
+          await navigator.clipboard.writeText(ytUrl);
+          showToast('Đã sao chép liên kết YouTube');
+        } catch (_) {
+          showToast(ytUrl);
+        }
+        els.subModal.classList.add('hidden');
+      };
+    });
+  }
+
   function renderVideoFeed() {
     if (renderedFeed !== state.feedItems || renderedCount > state.visibleCount) {
       els.videoGrid.replaceChildren();
@@ -703,11 +876,40 @@
     }
     const fragment = document.createDocumentFragment();
     for (const item of state.feedItems.slice(renderedCount, state.visibleCount)) {
-      const card = document.createElement('button');
+      const card = document.createElement('article');
       card.className = 'video-card';
-      card.type = 'button';
-      card.innerHTML = '<div class="thumb-wrap"><img alt=""></div><div class="video-info"><span class="channel-avatar" aria-hidden="true"></span><div class="video-text"><h3 class="video-card-title"></h3><div class="video-card-meta"></div></div></div>';
-      const img = card.querySelector('img');
+      card.innerHTML = `
+        <div class="thumb-wrap" role="button" tabindex="0" aria-label="">
+          <img alt="" width="480" height="270" />
+        </div>
+        <div class="video-card-body">
+          <h3 class="video-card-title"></h3>
+          <div class="video-card-footer">
+            <span class="channel-avatar-wrap">
+              <span class="channel-avatar" aria-hidden="true"></span>
+            </span>
+            <div class="video-card-channel-meta">
+              <div class="video-card-channel"></div>
+              <div class="video-card-stats"></div>
+            </div>
+            <div class="video-card-actions">
+              <button class="vc-act-btn vc-like" type="button" aria-label="Thích trên YouTube" title="Mở YouTube để Thích">
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 10v12M15 5.88L14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88z"/></svg>
+              </button>
+              <button class="vc-act-btn vc-comment" type="button" aria-label="Bình luận" title="Bình luận">
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+              </button>
+              <button class="vc-act-btn vc-save" type="button"></button>
+              <button class="vc-act-btn vc-more" type="button" aria-label="Thêm tùy chọn" title="Thêm tùy chọn">
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><circle cx="12" cy="5" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="12" cy="19" r="1.6"/></svg>
+              </button>
+            </div>
+          </div>
+        </div>
+      `;
+      const thumbWrap = card.querySelector('.thumb-wrap');
+      thumbWrap.setAttribute('aria-label', 'Phát ' + item.title);
+      const img = thumbWrap.querySelector('img');
       img.loading = renderedCount < 2 ? 'eager' : 'lazy';
       img.decoding = 'async';
       img.addEventListener('error', () => { img.src = './icons/icon-192.png?v=2'; }, { once: true });
@@ -717,14 +919,76 @@
         const badge = document.createElement('span');
         badge.className = item.isLive ? 'badge-live' : 'badge-duration';
         badge.textContent = duration;
-        card.firstElementChild.append(badge);
+        thumbWrap.append(badge);
       }
-      const avatar = card.querySelector('.channel-avatar');
-      avatar.textContent = channelInitials(item.author || item.title);
-      avatar.style.background = channelColor(item.author || item.videoId);
-      card.querySelector('.video-card-title').textContent = item.title;
-      card.querySelector('.video-card-meta').textContent = [item.author, item.viewText, item.publishedText].filter(Boolean).join(' · ') || 'Tho Tube';
-      card.onclick = () => playYouTubeVideo(item);
+
+      const avatarWrap = card.querySelector('.channel-avatar-wrap');
+      const fallbackAvatar = avatarWrap.querySelector('.channel-avatar');
+      fallbackAvatar.textContent = channelInitials(item.author || item.title);
+      fallbackAvatar.style.background = channelColor(item.author || item.videoId);
+      if (item.authorAvatar) {
+        const avatarImg = document.createElement('img');
+        avatarImg.className = 'channel-avatar-img';
+        avatarImg.alt = '';
+        avatarImg.width = 38;
+        avatarImg.height = 38;
+        avatarImg.loading = renderedCount < 3 ? 'eager' : 'lazy';
+        avatarImg.decoding = 'async';
+        avatarImg.referrerPolicy = 'no-referrer';
+        avatarImg.addEventListener('error', () => avatarImg.remove(), { once: true });
+        avatarImg.src = item.authorAvatar;
+        avatarWrap.append(avatarImg);
+      }
+
+      const titleEl = card.querySelector('.video-card-title');
+      titleEl.textContent = item.title;
+      const channelText = item.channelHandle && item.author && !item.author.includes('@')
+        ? `${item.author} (${item.channelHandle})`
+        : (item.author || item.channelHandle || 'Tho Tube');
+      card.querySelector('.video-card-channel').textContent = channelText;
+
+      const statsEl = card.querySelector('.video-card-stats');
+      const statsParts = [
+        item.isReplay ? 'Phát lại' : '',
+        item.viewText,
+        item.publishedText
+      ].filter(Boolean);
+      statsEl.textContent = statsParts.join(' · ');
+      statsEl.classList.toggle('hidden', !statsParts.length);
+
+      const play = () => playYouTubeVideo(item);
+      thumbWrap.onclick = play;
+      thumbWrap.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); play(); } };
+      titleEl.onclick = play;
+      card.querySelector('.video-card-channel-meta').onclick = play;
+      avatarWrap.onclick = play;
+
+      const ytUrl = `https://www.youtube.com/watch?v=${encodeURIComponent(item.videoId)}`;
+      card.querySelector('.vc-like').onclick = (e) => {
+        e.stopPropagation();
+        window.open(ytUrl, '_blank', 'noopener,noreferrer');
+        showToast('Mở trên YouTube để Thích video');
+      };
+      card.querySelector('.vc-comment').onclick = (e) => {
+        e.stopPropagation();
+        if (item.isLive) {
+          playYouTubeVideo(item);
+          return;
+        }
+        window.open(ytUrl + '#comments', '_blank', 'noopener,noreferrer');
+        showToast('Mở bình luận trên YouTube');
+      };
+      const saveBtn = card.querySelector('.vc-save');
+      syncBookmarkButton(saveBtn, isInPlaylist(item.videoId));
+      saveBtn.onclick = (e) => {
+        e.stopPropagation();
+        syncBookmarkButton(saveBtn, togglePlaylistItem(item));
+      };
+      card.querySelector('.vc-more').onclick = (e) => {
+        e.stopPropagation();
+        openCardActionMenu(item, saveBtn);
+      };
+
       fragment.append(card);
       renderedCount += 1;
     }
@@ -1425,6 +1689,13 @@
   // ---- Playlist ----
   function savePlaylist() {
     writeStorage('thotube_playlist', JSON.stringify(state.playlist));
+    if (els.videoGrid) {
+      const cards = els.videoGrid.querySelectorAll('.video-card');
+      cards.forEach((card, i) => {
+        const item = state.feedItems[i];
+        if (item) syncBookmarkButton(card.querySelector('.vc-save'), isInPlaylist(item.videoId));
+      });
+    }
   }
 
   function addCurrentToPlaylist() {

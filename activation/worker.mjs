@@ -106,7 +106,7 @@ function buildFeedQuery(params) {
   if (!['search', 'trending', 'video'].includes(action)) return null;
   const region = (params.get('region') || 'VN').toUpperCase();
   if (!/^[A-Z]{2}$/.test(region)) return null;
-  const query = new URLSearchParams({ region });
+  const query = new URLSearchParams({ region, hl: 'vi' });
   let path = '/api/v1/' + action;
   if (action === 'video') {
     const id = params.get('id') || '';
@@ -156,6 +156,44 @@ async function boundedFeedJson(upstream) {
   }
 }
 
+const TRUSTED_AVATAR_HOST = /^(?:(?:[\w-]+\.)*chocolatemoo53\.com|yt3\.ggpht\.com|[\w-]+\.googleusercontent\.com|i\.ytimg\.com)$/i;
+
+function pickAvatarUrl(thumbnails) {
+  if (!Array.isArray(thumbnails)) return '';
+  const valid = [];
+  for (const t of thumbnails) {
+    if (!t || typeof t.url !== 'string') continue;
+    try {
+      const u = new URL(t.url);
+      if (u.protocol === 'https:' && TRUSTED_AVATAR_HOST.test(u.hostname)) {
+        valid.push({ url: u.href, width: Number(t.width) || 0 });
+      }
+    } catch (_) {}
+  }
+  if (!valid.length) return '';
+  valid.sort((a, b) => a.width - b.width);
+  return (valid.find((x) => x.width >= 72) || valid[valid.length - 1]).url;
+}
+
+function normalizePublishedSec(raw) {
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n <= 0) return null;
+  const sec = n > 1e12 ? Math.floor(n / 1000) : Math.floor(n);
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (sec < 1104537600 || sec > nowSec + 300) return null;
+  return sec;
+}
+
+function extractHandle(item) {
+  if (typeof item.channelHandle === 'string' && /^@[\w.-]{2,80}$/.test(item.channelHandle.trim())) {
+    return item.channelHandle.trim();
+  }
+  if (typeof item.authorUrl === 'string' && item.authorUrl.startsWith('/@')) {
+    return item.authorUrl.slice(1, 81);
+  }
+  return '';
+}
+
 function feedVideoMetadata(item) {
   if (!item || typeof item.videoId !== 'string' || !/^[\w-]{11}$/.test(item.videoId)
       || typeof item.title !== 'string') return null;
@@ -166,8 +204,53 @@ function feedVideoMetadata(item) {
   for (const key of ['lengthSeconds', 'viewCount']) {
     if (typeof item[key] === 'number' && Number.isFinite(item[key])) result[key] = item[key];
   }
+  if (typeof item.authorId === 'string' && /^[\w-]{6,40}$/.test(item.authorId)) {
+    result.authorId = item.authorId;
+  }
+  const handle = extractHandle(item);
+  if (handle) result.channelHandle = handle;
+  const avatar = typeof item.authorAvatar === 'string' ? item.authorAvatar : pickAvatarUrl(item.authorThumbnails);
+  if (avatar) result.authorAvatar = avatar;
+  const pub = normalizePublishedSec(item.published);
+  const nowSec = Math.floor(Date.now() / 1000);
+  const suspiciousZeroPub = pub !== null && Math.abs(nowSec - pub) < 900 && (!result.viewCount || result.viewCount === 0);
+  if (pub !== null && !suspiciousZeroPub) result.published = pub;
   result.isLive = item.liveNow === true || item.isLive === true;
   return result;
+}
+
+async function enrichMissingItems(origin, items, maxMs = 1700) {
+  const candidates = items.filter((it) => (!it.viewCount || !it.published || !it.authorAvatar)).slice(0, 6);
+  if (!candidates.length) return items;
+  const deadline = Date.now() + maxMs;
+  const enriched = new Map();
+  await Promise.allSettled(candidates.map(async (it) => {
+    const rem = deadline - Date.now();
+    if (rem <= 150) return;
+    try {
+      const res = await fetch(new URL('/api/v1/videos/' + it.videoId + '?hl=vi', origin), {
+        headers: { Accept: 'application/json' },
+        signal: AbortSignal.timeout(Math.min(1400, rem)),
+        redirect: 'error'
+      });
+      const detail = feedVideoMetadata(await boundedFeedJson(res));
+      if (detail) enriched.set(it.videoId, detail);
+    } catch (_) {}
+  }));
+  return items.map((it) => {
+    const d = enriched.get(it.videoId);
+    if (!d) return it;
+    return {
+      ...it,
+      viewCount: d.viewCount ?? it.viewCount,
+      published: d.published ?? it.published,
+      authorId: d.authorId ?? it.authorId,
+      channelHandle: d.channelHandle ?? it.channelHandle,
+      authorAvatar: d.authorAvatar ?? it.authorAvatar,
+      isLive: d.isLive || it.isLive,
+      lengthSeconds: d.lengthSeconds ?? it.lengthSeconds
+    };
+  });
 }
 
 async function handleFeedProxy(url, env, ctx) {
@@ -180,7 +263,7 @@ async function handleFeedProxy(url, env, ctx) {
   }
   const cache = globalThis.caches?.default;
   const origins = feedOrigins(env.INVIDIOUS_ORIGINS || DEFAULT_FEED_ORIGIN);
-  const cacheUrl = new URL('/cache/v3' + query.target, url.origin);
+  const cacheUrl = new URL('/cache/v4' + query.target, url.origin);
   cacheUrl.searchParams.set('sources', origins.join(','));
   const cacheKey = new Request(cacheUrl);
   const hit = await cache?.match(cacheKey).catch(() => null);
@@ -202,7 +285,11 @@ async function handleFeedProxy(url, env, ctx) {
         const item = feedVideoMetadata(data);
         if (item) { payload = item; break; }
       } else if (Array.isArray(data)) {
-        payload = data.slice(0, 100).map(feedVideoMetadata).filter(Boolean);
+        const base = data.slice(0, 100).map(feedVideoMetadata).filter(Boolean);
+        const needsEnrich = query.action === 'trending' || query.target.includes('features=live');
+        payload = needsEnrich
+          ? await enrichMissingItems(origin, base, Math.min(1700, Math.max(0, deadline - Date.now())))
+          : base;
         break;
       }
     } catch (_) {}

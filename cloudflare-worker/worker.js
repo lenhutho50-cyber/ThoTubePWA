@@ -44,7 +44,7 @@ function buildQuery(params) {
   if (!['search', 'trending', 'video'].includes(action)) return null;
   const region = (params.get('region') || 'VN').toUpperCase();
   if (!/^[A-Z]{2}$/.test(region)) return null;
-  const query = new URLSearchParams({ region });
+  const query = new URLSearchParams({ region, hl: 'vi' });
   let path = '/api/v1/' + action;
   if (action === 'video') {
     const id = params.get('id') || '';
@@ -94,6 +94,34 @@ async function boundedJson(upstream) {
   }
 }
 
+const TRUSTED_AVATAR_HOST = /^(?:(?:[\w-]+\.)*chocolatemoo53\.com|yt3\.ggpht\.com|[\w-]+\.googleusercontent\.com|i\.ytimg\.com)$/i;
+
+function pickAvatarUrl(thumbnails) {
+  if (!Array.isArray(thumbnails)) return '';
+  const valid = [];
+  for (const t of thumbnails) {
+    if (!t || typeof t.url !== 'string') continue;
+    try {
+      const u = new URL(t.url);
+      if (u.protocol === 'https:' && TRUSTED_AVATAR_HOST.test(u.hostname)) {
+        valid.push({ url: u.href, width: Number(t.width) || 0 });
+      }
+    } catch (_) {}
+  }
+  if (!valid.length) return '';
+  valid.sort((a, b) => a.width - b.width);
+  return (valid.find((x) => x.width >= 72) || valid[valid.length - 1]).url;
+}
+
+function normalizePublishedSec(raw) {
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n <= 0) return null;
+  const sec = n > 1e12 ? Math.floor(n / 1000) : Math.floor(n);
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (sec < 1104537600 || sec > nowSec + 300) return null;
+  return sec;
+}
+
 function videoMetadata(item) {
   if (!item || typeof item.videoId !== 'string' || !/^[\w-]{11}$/.test(item.videoId)
       || typeof item.title !== 'string') return null;
@@ -104,6 +132,20 @@ function videoMetadata(item) {
   for (const key of ['lengthSeconds', 'viewCount']) {
     if (typeof item[key] === 'number' && Number.isFinite(item[key])) result[key] = item[key];
   }
+  if (typeof item.authorId === 'string' && /^[\w-]{6,40}$/.test(item.authorId)) {
+    result.authorId = item.authorId;
+  }
+  if (typeof item.channelHandle === 'string' && /^@[\w.-]{2,80}$/.test(item.channelHandle.trim())) {
+    result.channelHandle = item.channelHandle.trim();
+  } else if (typeof item.authorUrl === 'string' && item.authorUrl.startsWith('/@')) {
+    result.channelHandle = item.authorUrl.slice(1, 81);
+  }
+  const avatar = pickAvatarUrl(item.authorThumbnails);
+  if (avatar) result.authorAvatar = avatar;
+  const pub = normalizePublishedSec(item.published);
+  const nowSec = Math.floor(Date.now() / 1000);
+  const suspiciousZeroPub = pub !== null && Math.abs(nowSec - pub) < 900 && (!result.viewCount || result.viewCount === 0);
+  if (pub !== null && !suspiciousZeroPub) result.published = pub;
   result.isLive = item.liveNow === true || item.isLive === true;
   return result;
 }
