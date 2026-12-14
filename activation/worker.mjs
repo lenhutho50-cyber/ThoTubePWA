@@ -219,23 +219,43 @@ function feedVideoMetadata(item) {
   return result;
 }
 
-async function enrichMissingItems(origin, items, maxMs = 1700) {
-  const candidates = items.filter((it) => (!it.viewCount || !it.published || !it.authorAvatar)).slice(0, 6);
+async function enrichMissingItems(origin, items, maxMs = 2000, cache, ctx, cacheOrigin) {
+  const candidates = items.filter((it) => (!it.viewCount || !it.published || !it.authorAvatar)).slice(0, 12);
   if (!candidates.length) return items;
   const deadline = Date.now() + maxMs;
   const enriched = new Map();
-  await Promise.allSettled(candidates.map(async (it) => {
-    const rem = deadline - Date.now();
-    if (rem <= 150) return;
-    try {
-      const res = await fetch(new URL('/api/v1/videos/' + it.videoId + '?hl=vi', origin), {
-        headers: { Accept: 'application/json' },
-        signal: AbortSignal.timeout(Math.min(1400, rem)),
-        redirect: 'error'
-      });
-      const detail = feedVideoMetadata(await boundedFeedJson(res));
-      if (detail) enriched.set(it.videoId, detail);
-    } catch (_) {}
+  let cursor = 0;
+  const workerCount = Math.min(3, candidates.length);
+  await Promise.all(Array.from({ length: workerCount }, async () => {
+    while (cursor < candidates.length) {
+      const it = candidates[cursor++];
+      const rem = deadline - Date.now();
+      if (rem <= 150) break;
+      const vidCacheKey = cache ? new Request(new URL('/cache/v4/video/' + it.videoId, cacheOrigin)) : null;
+      if (vidCacheKey) {
+        const hit = await cache.match(vidCacheKey).catch(() => null);
+        if (hit) {
+          try {
+            const cachedDetail = await hit.json();
+            if (cachedDetail) { enriched.set(it.videoId, cachedDetail); continue; }
+          } catch (_) {}
+        }
+      }
+      try {
+        const res = await fetch(new URL('/api/v1/videos/' + it.videoId + '?hl=vi', origin), {
+          headers: { Accept: 'application/json' },
+          signal: AbortSignal.timeout(Math.min(1400, rem)),
+          redirect: 'error'
+        });
+        const detail = feedVideoMetadata(await boundedFeedJson(res));
+        if (detail) {
+          enriched.set(it.videoId, detail);
+          if (vidCacheKey && ctx) {
+            ctx.waitUntil(cache.put(vidCacheKey, Response.json(detail, { headers: { 'cache-control': 'public, max-age=180' } })).catch(() => {}));
+          }
+        }
+      } catch (_) {}
+    }
   }));
   return items.map((it) => {
     const d = enriched.get(it.videoId);
@@ -288,7 +308,7 @@ async function handleFeedProxy(url, env, ctx) {
         const base = data.slice(0, 100).map(feedVideoMetadata).filter(Boolean);
         const needsEnrich = query.action === 'trending' || query.target.includes('features=live');
         payload = needsEnrich
-          ? await enrichMissingItems(origin, base, Math.min(1700, Math.max(0, deadline - Date.now())))
+          ? await enrichMissingItems(origin, base, Math.min(2000, Math.max(0, deadline - Date.now())), cache, ctx, url.origin)
           : base;
         break;
       }

@@ -8,8 +8,11 @@ const root = resolve(current, '..');
 const stage = join(current, '.app');
 await mkdir(join(stage, 'icons'), { recursive: true });
 await mkdir(join(stage, 'fonts'), { recursive: true });
+await mkdir(join(stage, 'vendor'), { recursive: true });
 
-for (const file of ['app.js', 'styles.css', 'fonts/oswald.woff2', 'fonts/OFL-Oswald.txt', 'manifest.webmanifest', 'icons/apple-touch-icon.png',
+for (const file of ['app.js', 'media-tools.js', 'styles.css', 'fonts/oswald.woff2', 'fonts/OFL-Oswald.txt',
+  'vendor/lamejs.iife.js', 'vendor/LICENSE-lamejs.txt',
+  'manifest.webmanifest', 'icons/apple-touch-icon.png',
   'icons/favicon.png', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/thotube-logo.webp', 'icons/thotube-donate-qr.png',
   ...startupImages.map(({ path }) => path)]) {
   await copyFile(join(root, file), join(stage, file));

@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = '3.2.0';
+  const APP_VERSION = '3.3.0';
   const VIDEO_ID = /^[A-Za-z0-9_-]{11}$/;
   const API_CACHE_MS = 120_000;
   const apiCache = new Map();
@@ -47,7 +47,11 @@
     playlist: storedPlaylist(),
     localQueue: [],
     localQueueIndex: -1,
+    localShuffle: false,
+    localRepeat: 'none',
     localFileKey: '',
+    activeNativeBlob: null,
+    activeNativeFile: null,
     workerUrl: workerOrigin(readStorage('thotube_worker_url')),
     apiInstances: [...DEFAULT_INVIDIOUS_POOL],
     ytPlayer: null,
@@ -112,6 +116,7 @@
     watchPipBtn: $('watchPipBtn'),
     playLocalBtn: $('playLocalBtn'),
     watchSavePlaylistBtn: $('watchSavePlaylistBtn'),
+    watchDownloadBtn: $('watchDownloadBtn'),
     watchLyricsBtn: $('watchLyricsBtn'),
     watchDualBtn: $('watchDualBtn'),
     liveChatPanel: $('liveChatPanel'),
@@ -136,6 +141,7 @@
     miniPlayerThumb: $('miniPlayerThumb'),
     miniPlayerTitle: $('miniPlayerTitle'),
     miniPlayerSub: $('miniPlayerSub'),
+    miniDownloadBtn: $('miniDownloadBtn'),
     miniPlayPauseBtn: $('miniPlayPauseBtn'),
     miniCloseBtn: $('miniCloseBtn'),
     floatingMenuBtn: $('floatingMenuBtn'),
@@ -830,6 +836,7 @@
     openSubModal(item.title, `
       <div class="card-menu-list">
         <button id="cmPlay" class="studio-action card-menu-btn" type="button">Phát ngay trong Tho Tube</button>
+        <button id="cmDownload" class="studio-action card-menu-btn" type="button">Tải xuống / Download Center</button>
         <button id="cmSave" class="studio-action card-menu-btn" type="button">${saved ? 'Bỏ lưu khỏi Danh sách phát' : 'Lưu vào Danh sách phát'}</button>
         <button id="cmShare" class="studio-action card-menu-btn" type="button">Chia sẻ liên kết</button>
         <button id="cmCopy" class="studio-action card-menu-btn" type="button">Sao chép liên kết YouTube</button>
@@ -840,6 +847,7 @@
         els.subModal.classList.add('hidden');
         playYouTubeVideo(item);
       };
+      $('cmDownload').onclick = () => openDownloadCenter(item);
       $('cmSave').onclick = () => {
         const nowSaved = togglePlaylistItem(item);
         syncBookmarkButton(saveBtn, nowSaved);
@@ -867,6 +875,111 @@
       };
     });
   }
+
+  const videoMetaCache = new Map();
+  const pendingVideoMeta = new Map();
+  const enrichQueue = [];
+  let enrichActive = 0;
+
+  function fetchSingleVideoMeta(videoId) {
+    if (!VIDEO_ID.test(videoId)) return Promise.resolve(null);
+    const cached = videoMetaCache.get(videoId);
+    if (cached && Date.now() - cached.time < API_CACHE_MS) return Promise.resolve(cached.data);
+    if (pendingVideoMeta.has(videoId)) return pendingVideoMeta.get(videoId);
+
+    const p = (async () => {
+      const sameOrigin = !state.workerUrl && location.protocol === 'https:' && location.hostname.endsWith('.workers.dev')
+        ? `${location.origin}/api/feed?action=video&id=${encodeURIComponent(videoId)}`
+        : '';
+      const worker = state.workerUrl ? `${state.workerUrl}?action=video&id=${encodeURIComponent(videoId)}` : '';
+      const inv = `${state.apiInstances[0] || DEFAULT_INVIDIOUS_POOL[0]}/api/v1/videos/${encodeURIComponent(videoId)}?hl=vi`;
+      const sources = [sameOrigin, worker, inv].filter(Boolean);
+      for (let attempt = 0; attempt < 2; attempt++) {
+        for (const src of sources) {
+          try {
+            const raw = await fetchJsonWithTimeout(src, 3500);
+            if (raw && raw.videoId === videoId) {
+              const norm = normalizeItem(raw);
+              if (norm) {
+                if (videoMetaCache.size >= 300) videoMetaCache.delete(videoMetaCache.keys().next().value);
+                videoMetaCache.set(videoId, { time: Date.now(), data: norm });
+                return norm;
+              }
+            }
+          } catch (_) {}
+        }
+        if (attempt === 0) await new Promise((r) => setTimeout(r, 350));
+      }
+      return null;
+    })().finally(() => pendingVideoMeta.delete(videoId));
+
+    pendingVideoMeta.set(videoId, p);
+    return p;
+  }
+
+  function applyEnrichedMetaToCard(card, item, enriched) {
+    if (!card.isConnected || !enriched) return;
+    Object.assign(item, {
+      viewCount: enriched.viewCount || item.viewCount,
+      viewText: enriched.viewText || item.viewText,
+      publishedText: enriched.publishedText || item.publishedText,
+      authorAvatar: enriched.authorAvatar || item.authorAvatar,
+      channelHandle: enriched.channelHandle || item.channelHandle,
+      isLive: enriched.isLive || item.isLive,
+      lengthSeconds: enriched.lengthSeconds || item.lengthSeconds
+    });
+    const statsEl = card.querySelector('.video-card-stats');
+    if (statsEl) {
+      const statsParts = [item.isReplay ? 'Phát lại' : '', item.viewText, item.publishedText].filter(Boolean);
+      statsEl.textContent = statsParts.join(' · ');
+      statsEl.classList.toggle('hidden', !statsParts.length);
+    }
+    const avatarWrap = card.querySelector('.channel-avatar-wrap');
+    if (avatarWrap && item.authorAvatar && !avatarWrap.querySelector('.channel-avatar-img')) {
+      const avatarImg = document.createElement('img');
+      avatarImg.className = 'channel-avatar-img';
+      avatarImg.alt = '';
+      avatarImg.width = 38;
+      avatarImg.height = 38;
+      avatarImg.loading = 'lazy';
+      avatarImg.decoding = 'async';
+      avatarImg.referrerPolicy = 'no-referrer';
+      avatarImg.addEventListener('error', () => avatarImg.remove(), { once: true });
+      avatarImg.src = item.authorAvatar;
+      avatarWrap.append(avatarImg);
+    }
+  }
+
+  function drainEnrichQueue() {
+    while (enrichActive < 2 && enrichQueue.length) {
+      const { card, item } = enrichQueue.shift();
+      if (!card.isConnected) continue;
+      enrichActive += 1;
+      fetchSingleVideoMeta(item.videoId)
+        .then((enriched) => applyEnrichedMetaToCard(card, item, enriched))
+        .catch(() => {})
+        .finally(() => {
+          enrichActive -= 1;
+          drainEnrichQueue();
+        });
+    }
+  }
+
+  const metaObserver = typeof IntersectionObserver === 'function'
+    ? new IntersectionObserver((entries) => {
+        for (const entry of entries) {
+          if (!entry.isIntersecting) continue;
+          const card = entry.target;
+          metaObserver.unobserve(card);
+          const item = card._thoItem;
+          if (!item || FALLBACK_FEED.some((f) => f.videoId === item.videoId)) continue;
+          if (!item.viewCount || (!item.publishedText && !item.isLive) || !item.authorAvatar) {
+            enrichQueue.push({ card, item });
+            drainEnrichQueue();
+          }
+        }
+      }, { root: els.mainContent, rootMargin: '180px 0px' })
+    : null;
 
   function renderVideoFeed() {
     if (renderedFeed !== state.feedItems || renderedCount > state.visibleCount) {
@@ -990,6 +1103,10 @@
       };
 
       fragment.append(card);
+      card._thoItem = item;
+      if (metaObserver && (!item.viewCount || (!item.publishedText && !item.isLive) || !item.authorAvatar)) {
+        metaObserver.observe(card);
+      }
       renderedCount += 1;
     }
     els.videoGrid.append(fragment);
@@ -1101,7 +1218,7 @@
   }
 
   function isCurrentYtEvent(event) {
-    if (state.playerMode !== 'yt' || event.target !== state.ytPlayer || !ytIntent) return false;
+    if (state.playerMode !== 'yt' || !event?.target || event.target !== state.ytPlayer || !ytIntent) return false;
     const id = event.target.getVideoData?.()?.video_id;
     return !id || id === ytIntent.id;
   }
@@ -1140,7 +1257,7 @@
         playerVars: { autoplay: 0, playsinline: 1, fs: 1, rel: 0, hl: 'vi', origin: location.origin, start: initialIntent.startSeconds },
         events: {
           onReady(event) {
-            if (event.target !== state.ytPlayer) return;
+            if (!event?.target || event.target !== state.ytPlayer) return;
             ytPlayerReady = true;
             const frame = event.target.getIframe?.();
             if (frame) {
@@ -1192,6 +1309,14 @@
             clearTimeout(playbackWatchdog);
             clearPlayerOverlays();
             syncMiniPlayback(false);
+          },
+          onPlaybackRateChange(event) {
+            if (!isCurrentYtEvent(event)) return;
+            const rate = Number(event.data);
+            if (Number.isFinite(rate) && rate > 0) {
+              state.speed = rate;
+              syncToolHighlights();
+            }
           },
           onError(event) {
             if (!isCurrentYtEvent(event)) return;
@@ -1267,6 +1392,8 @@
   function stopNativeVideo() {
     saveLocalPosition();
     state.localFileKey = '';
+    state.activeNativeBlob = null;
+    state.activeNativeFile = null;
     try {
       els.nativeVideoPlayer.pause();
       els.nativeVideoPlayer.removeAttribute('src');
@@ -1319,18 +1446,41 @@
     els.nativeVideoPlayer.playbackRate = pitched ? Math.pow(2, state.pitch / 12) : state.speed;
   }
 
-  function playLocalFile(file) {
-    if (!file) return;
+  function playLocalFile(entry) {
+    if (!entry) return;
+    const blob = entry instanceof Blob ? entry : entry.blob;
+    if (!(blob instanceof Blob)) {
+      showToast('Tệp không có dữ liệu hợp lệ.');
+      return;
+    }
+    const rawName = entry.name || entry.fileName || entry.title || 'ThoTube-Media';
+    const title = entry.title || rawName.replace(/\.[^.]+$/, '');
+    const author = entry.author || 'Tệp trên iPhone';
+    const pseudoFile = entry instanceof File ? entry : {
+      name: entry.fileName || (title + '.' + (entry.format || 'mp3')),
+      size: blob.size,
+      lastModified: entry.createdAt || 0
+    };
     saveCurrentPosition();
     stopYouTube();
     stopNativeVideo();
-    const url = URL.createObjectURL(file);
+    const url = URL.createObjectURL(blob);
     state.activeBlobUrl = url;
-    const resumeSec = getLocalPosition(file);
+    state.activeNativeBlob = blob;
+    state.activeNativeFile = entry;
+    const resumeSec = getLocalPosition(pseudoFile);
     setMediaMode('native');
-    enterWatch({ videoId: null, title: file.name.replace(/\.[^.]+$/, ''), author: 'Tệp trên iPhone', isLive: false });
+    enterWatch({
+      videoId: null,
+      offlineId: entry.id || null,
+      title,
+      author,
+      thumbnail: entry.thumbnail || '',
+      duration: entry.duration || 0,
+      isLive: false
+    });
     els.playerStage.dataset.aspect = '16:9';
-    els.miniPlayerThumb.src = './icons/icon-192.png?v=2';
+    els.miniPlayerThumb.src = entry.thumbnail || './icons/icon-192.png?v=2';
     closeLiveChat();
     clearPlayerOverlays();
     els.nativeVideoPlayer.src = url;
@@ -1344,7 +1494,7 @@
     applyNativeRate();
     setupWebAudioForNativePlayer();
     playNative();
-    updateMediaSession(state.currentVideo.title, 'Tho Tube Audio');
+    updateMediaSession(state.currentVideo.title, author || 'Tho Tube Audio');
   }
 
   function playNative() {
@@ -1579,9 +1729,24 @@
     } catch (_) {}
   }
 
-  function playLocalQueueStep(step) {
+  function playLocalQueueStep(step, fromAutoEnd = false) {
     if (!state.localQueue.length) return false;
-    const nextIdx = (state.localQueueIndex + step + state.localQueue.length) % state.localQueue.length;
+    if (fromAutoEnd && state.localRepeat === 'one') {
+      playLocalFile(state.localQueue[state.localQueueIndex] || state.localQueue[0]);
+      return true;
+    }
+    let nextIdx;
+    if (state.localShuffle && state.localQueue.length > 1) {
+      do {
+        nextIdx = Math.floor(Math.random() * state.localQueue.length);
+      } while (nextIdx === state.localQueueIndex);
+    } else {
+      const rawNext = state.localQueueIndex + step;
+      if (fromAutoEnd && state.localRepeat === 'none' && (rawNext >= state.localQueue.length || rawNext < 0)) {
+        return false;
+      }
+      nextIdx = (rawNext + state.localQueue.length) % state.localQueue.length;
+    }
     state.localQueueIndex = nextIdx;
     playLocalFile(state.localQueue[nextIdx]);
     return true;
@@ -1805,13 +1970,29 @@
   }
 
   // ---- Modals & Functions ----
+  let subModalCleanup = null;
+
+  function closeSubModal() {
+    lyricsAbortCtrl?.abort();
+    if (subModalCleanup) {
+      try { subModalCleanup(); } catch (_) {}
+      subModalCleanup = null;
+    }
+    els.subModal.classList.add('hidden');
+  }
+
   function openSubModal(title, html, onMount) {
     lyricsAbortCtrl?.abort();
+    if (subModalCleanup) {
+      try { subModalCleanup(); } catch (_) {}
+      subModalCleanup = null;
+    }
     els.subModal.classList.toggle('audio-studio', title === 'Audio Studio');
     els.subModalTitle.textContent = title;
     els.subModalBody.innerHTML = html;
     els.subModal.classList.remove('hidden');
-    onMount?.();
+    const maybeCleanup = onMount?.();
+    if (typeof maybeCleanup === 'function') subModalCleanup = maybeCleanup;
   }
 
   function syncSleepTimer() {
@@ -1905,6 +2086,598 @@
       };
     });
     els.closeSubModalBtn.focus({preventScroll:true});
+  }
+
+  function escText(s) {
+    return String(s ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function fmtMediaDur(sec) {
+    const s = Math.round(Number(sec) || 0);
+    if (s <= 0) return '';
+    const h = Math.floor(s / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    const rem = s % 60;
+    return h > 0
+      ? `${h}:${String(m).padStart(2, '0')}:${String(rem).padStart(2, '0')}`
+      : `${m}:${String(rem).padStart(2, '0')}`;
+  }
+
+  function openDownloadCenter(itemOverride, defaultTab = 'mp4') {
+    const mt = window.ThoTubeMedia;
+    if (!mt) {
+      showToast('Công cụ Download Center chưa sẵn sàng.');
+      return;
+    }
+    const target = itemOverride || state.currentVideo || null;
+    const isYt = !!(target?.videoId && /^[A-Za-z0-9_-]{11}$/.test(target.videoId));
+    const isNativeActive = !isYt && state.playerMode === 'native' && state.activeNativeBlob instanceof Blob;
+    const thumb = target?.thumbnail || (isYt ? `https://i.ytimg.com/vi/${target.videoId}/mqdefault.jpg` : './icons/icon-192.png?v=2');
+    const durText = target?.duration ? fmtMediaDur(target.duration) : (isNativeActive && Number.isFinite(els.nativeVideoPlayer.duration) ? fmtMediaDur(els.nativeVideoPlayer.duration) : '');
+    const sourceBadge = isYt
+      ? 'YouTube · Lưu ngoại tuyến chính thức'
+      : isNativeActive
+        ? `Tệp cục bộ (${mt.formatBytes(state.activeNativeBlob.size)}) · Cho phép xuất MP3 / Lưu Tệp`
+        : 'Liên kết HTTPS hợp lệ hoặc tệp thiết bị';
+
+    openSubModal('Download Center', `
+      <div class="dc-source-card">
+        <img class="dc-source-thumb" src="${escText(thumb)}" alt="" />
+        <div class="dc-source-meta">
+          <div class="dc-source-title" id="dcSourceTitle"></div>
+          <div class="dc-source-sub" id="dcSourceSub"></div>
+          <div class="dc-source-badge" id="dcSourceBadge"></div>
+        </div>
+      </div>
+      <div class="dc-tabs" role="tablist" aria-label="Download Center">
+        <button class="dc-tab" type="button" role="tab" data-dc-tab="mp4">Tải MP4</button>
+        <button class="dc-tab" type="button" role="tab" data-dc-tab="mp3">Xuất MP3</button>
+        <button class="dc-tab" type="button" role="tab" data-dc-tab="queue">Tiến trình (<span id="dcQueueCount">${mt.downloadManager.jobs.length}</span>)</button>
+        <button class="dc-tab" type="button" role="tab" data-dc-tab="offline">Đã tải</button>
+      </div>
+
+      <div class="dc-panel" data-dc-panel="mp4">
+        <p class="sub-muted-note" style="margin:0;">Hỗ trợ tải luồng MP4/Audio từ liên kết HTTPS công khai mà bạn sở hữu hoặc có quyền tải. Đối với YouTube, ThoTube mở phương thức lưu chính thức và không vượt DRM.</p>
+        <label for="approvedUrl">Liên kết HTTPS trực tiếp (MP4 / M4A / MP3 / WAV)</label>
+        <input id="approvedUrl" class="sub-input" type="url" inputmode="url" maxlength="2048" autocomplete="off" placeholder="https://example.com/video-720p.mp4" />
+        <div class="dc-action-row">
+          <button id="dcStartDownloadBtn" class="btn-primary-sm hidden" type="button">Tải & Lưu ngoại tuyến</button>
+          <a id="approvedOpen" class="studio-action approved-link hidden" target="_blank" rel="noopener noreferrer" download>Mở / Tải xuống</a>
+        </div>
+        <p id="approvedHint" class="sub-muted-note" style="margin:0;" aria-live="polite"></p>
+        ${isNativeActive ? `<button id="dcSavePlayingNativeBtn" class="btn-glass-sm" type="button">Lưu tệp đang phát vào Tệp (iPhone)</button>` : ''}
+        <a id="officialOffline" class="studio-action approved-link" target="_blank" rel="noopener noreferrer">
+          Mở phương thức lưu của YouTube
+        </a>
+      </div>
+
+      <div class="dc-panel hidden" data-dc-panel="mp3">
+        <p class="sub-muted-note" style="margin:0;">Tách âm thanh và mã hóa MP3 thực tế trực tiếp trên thiết bị (LAME MP3 Encoder, giữ thẻ ID3 tên bài hát & nghệ sĩ). Giới hạn an toàn: ≤ 120 MB / 30 phút.</p>
+        <div class="dc-field-grid">
+          <div>
+            <label for="dcMp3Title">Tên bài hát (ID3)</label>
+            <input id="dcMp3Title" class="sub-input" type="text" maxlength="120" placeholder="Tên bài hát" />
+          </div>
+          <div>
+            <label for="dcMp3Artist">Nghệ sĩ / Kênh (ID3)</label>
+            <input id="dcMp3Artist" class="sub-input" type="text" maxlength="100" placeholder="Nghệ sĩ" />
+          </div>
+        </div>
+        <div>
+          <label>Chất lượng MP3</label>
+          <div class="dc-bitrate-row" id="dcBitrateRow">
+            ${mt.ALLOWED_BITRATES.map((br) => `<button type="button" class="btn-glass-sm dc-br-btn" data-br="${br}" aria-pressed="${br === 192 ? 'true' : 'false'}">${br} kbps</button>`).join('')}
+          </div>
+        </div>
+        ${isNativeActive ? `<button id="dcConvertCurrentBtn" class="btn-primary-sm" type="button">Xuất MP3 từ tệp đang phát (${mt.formatBytes(state.activeNativeBlob.size)})</button>` : ''}
+        <button id="dcPickConvertBtn" class="studio-action" type="button">Chọn tệp MP4 / M4A / WAV từ thiết bị để xuất MP3</button>
+        <input id="dcConvertFileInput" class="sr-only-input" type="file" accept="audio/*,video/mp4,video/quicktime,.mp3,.m4a,.aac,.wav,.mp4,.mov" />
+        <label for="dcMp3UrlInput">Hoặc tải & chuyển đổi từ URL HTTPS hợp lệ</label>
+        <div class="ctrl-row" style="gap:8px;">
+          <input id="dcMp3UrlInput" class="sub-input" style="flex:1;" type="url" inputmode="url" maxlength="2048" autocomplete="off" placeholder="https://example.com/song.mp4" />
+          <button id="dcStartUrlMp3Btn" class="btn-glass-sm" type="button">Xuất MP3</button>
+        </div>
+        <p id="dcMp3Hint" class="sub-muted-note" style="margin:0;" aria-live="polite"></p>
+      </div>
+
+      <div class="dc-panel hidden" data-dc-panel="queue">
+        <div id="dcQueueList" class="dc-list"></div>
+      </div>
+
+      <div class="dc-panel hidden" data-dc-panel="offline">
+        <div id="dcStorageInfo" class="sub-muted-note"></div>
+        <div id="dcOfflineList" class="dc-list"></div>
+      </div>
+    `, () => {
+      $('dcSourceTitle').textContent = target?.title || 'Chưa chọn video — dùng liên kết HTTPS hoặc tệp cục bộ';
+      $('dcSourceSub').textContent = [target?.author || 'Tho Tube', durText].filter(Boolean).join(' · ');
+      $('dcSourceBadge').textContent = sourceBadge;
+      $('dcMp3Title').value = target?.title || '';
+      $('dcMp3Artist').value = target?.author || '';
+
+      let selectedBitrate = 192;
+      let activeTab = defaultTab;
+
+      const setTab = (tabName) => {
+        activeTab = tabName;
+        els.subModalBody.querySelectorAll('.dc-tab').forEach((btn) => {
+          const on = btn.dataset.dcTab === tabName;
+          btn.classList.toggle('active', on);
+          btn.setAttribute('aria-selected', String(on));
+        });
+        els.subModalBody.querySelectorAll('.dc-panel').forEach((panel) => {
+          panel.classList.toggle('hidden', panel.dataset.dcPanel !== tabName);
+        });
+        if (tabName === 'queue') renderQueue();
+        if (tabName === 'offline') renderOffline();
+      };
+
+      els.subModalBody.querySelectorAll('.dc-tab').forEach((btn) => {
+        btn.onclick = () => setTab(btn.dataset.dcTab);
+      });
+
+      const approvedInput = $('approvedUrl');
+      const approvedOpen = $('approvedOpen');
+      const startDlBtn = $('dcStartDownloadBtn');
+      const hint = $('approvedHint');
+      const vidId = target?.videoId;
+      $('officialOffline').href = /^[A-Za-z0-9_-]{11}$/.test(vidId || '')
+        ? 'https://www.youtube.com/watch?v=' + vidId
+        : 'https://support.google.com/youtube/answer/11977233?hl=vi';
+
+      const syncApprovedInput = () => {
+        approvedOpen.classList.add('hidden');
+        approvedOpen.removeAttribute('href');
+        startDlBtn.classList.add('hidden');
+        hint.textContent = '';
+        const raw = approvedInput.value.trim();
+        if (!raw) return;
+        const check = mt.validateMediaUrl(raw);
+        if (!check.ok) {
+          hint.textContent = check.restricted ? 'Dùng phương thức lưu trực tiếp trong YouTube.' : check.reason;
+          return;
+        }
+        approvedOpen.href = check.url;
+        approvedOpen.classList.remove('hidden');
+        startDlBtn.classList.remove('hidden');
+      };
+      approvedInput.addEventListener('input', syncApprovedInput);
+
+      startDlBtn.onclick = () => {
+        const check = mt.validateMediaUrl(approvedInput.value.trim());
+        if (!check.ok) {
+          hint.textContent = check.reason;
+          return;
+        }
+        const ext = mt.inferExtension(check.url) || 'mp4';
+        mt.downloadManager.startUrlDownload({
+          url: check.url,
+          title: ($('dcMp3Title').value || target?.title || 'ThoTube Video').trim(),
+          author: ($('dcMp3Artist').value || target?.author || 'Tho Tube').trim(),
+          thumbnail: thumb,
+          format: ext,
+          quality: ext === 'mp4' ? 'MP4 Gốc' : ext.toUpperCase(),
+          duration: Number(target?.duration || 0)
+        });
+        setTab('queue');
+      };
+
+      const savePlayingBtn = $('dcSavePlayingNativeBtn');
+      if (savePlayingBtn) {
+        savePlayingBtn.onclick = async () => {
+          const ext = mt.inferExtension(state.activeNativeFile?.name || state.activeNativeFile?.fileName || '', state.activeNativeBlob?.type) || 'mp3';
+          const fname = mt.sanitizeFileName(target?.title || 'ThoTube-Audio', ext);
+          const mode = await mt.saveBlobToDevice(state.activeNativeBlob, fname);
+          if (mode !== 'cancelled') showToast(`Đã xuất tệp: ${fname}`);
+        };
+      }
+
+      els.subModalBody.querySelectorAll('.dc-br-btn').forEach((btn) => {
+        btn.onclick = () => {
+          selectedBitrate = Number(btn.dataset.br) || 192;
+          els.subModalBody.querySelectorAll('.dc-br-btn').forEach((b) => b.setAttribute('aria-pressed', String(b === btn)));
+        };
+      });
+
+      const convCurBtn = $('dcConvertCurrentBtn');
+      if (convCurBtn) {
+        convCurBtn.onclick = () => {
+          mt.downloadManager.startLocalConvert({
+            blob: state.activeNativeBlob,
+            bitrate: selectedBitrate,
+            title: ($('dcMp3Title').value || target?.title || 'ThoTube Audio').trim(),
+            artist: ($('dcMp3Artist').value || target?.author || 'Tho Tube').trim(),
+            duration: Number.isFinite(els.nativeVideoPlayer.duration) ? els.nativeVideoPlayer.duration : Number(target?.duration || 0),
+            thumbnail: thumb
+          });
+          setTab('queue');
+        };
+      }
+
+      const pickConvInput = $('dcConvertFileInput');
+      $('dcPickConvertBtn').onclick = () => pickConvInput.click();
+      pickConvInput.onchange = () => {
+        const file = pickConvInput.files?.[0];
+        pickConvInput.value = '';
+        if (!file) return;
+        const baseTitle = file.name.replace(/\.[^.]+$/, '');
+        mt.downloadManager.startLocalConvert({
+          blob: file,
+          bitrate: selectedBitrate,
+          title: ($('dcMp3Title').value || baseTitle).trim(),
+          artist: ($('dcMp3Artist').value || 'Tệp trên iPhone').trim(),
+          thumbnail: thumb
+        });
+        setTab('queue');
+      };
+
+      $('dcStartUrlMp3Btn').onclick = () => {
+        const raw = $('dcMp3UrlInput').value.trim();
+        const mp3Hint = $('dcMp3Hint');
+        const check = mt.validateMediaUrl(raw);
+        if (!check.ok) {
+          mp3Hint.textContent = check.reason;
+          return;
+        }
+        mp3Hint.textContent = '';
+        mt.downloadManager.startUrlDownload({
+          url: check.url,
+          convertToMp3: true,
+          bitrate: selectedBitrate,
+          title: ($('dcMp3Title').value || target?.title || 'ThoTube Audio').trim(),
+          author: ($('dcMp3Artist').value || target?.author || 'Tho Tube').trim(),
+          thumbnail: thumb,
+          format: 'mp3',
+          quality: `${selectedBitrate} kbps`
+        });
+        setTab('queue');
+      };
+
+      const STATUS_LABELS = {
+        queued: 'Đang chờ',
+        downloading: 'Đang tải xuống',
+        converting: 'Đang xuất MP3',
+        completed: 'Hoàn thành',
+        failed: 'Thất bại',
+        cancelled: 'Đã hủy'
+      };
+
+      const renderQueue = () => {
+        const countEl = $('dcQueueCount');
+        if (countEl) countEl.textContent = String(mt.downloadManager.jobs.length);
+        const list = $('dcQueueList');
+        if (!list) return;
+        if (!mt.downloadManager.jobs.length) {
+          list.innerHTML = '<div class="sub-muted-note">Chưa có tác vụ tải hoặc chuyển đổi nào.</div>';
+          return;
+        }
+        list.innerHTML = '';
+        for (const job of mt.downloadManager.jobs) {
+          const card = document.createElement('div');
+          card.className = 'dc-job-card';
+          const pct = Number.isFinite(job.percent) ? job.percent : 0;
+          const speedTxt = job.bytesPerSec > 0 ? ` · ${mt.formatBytes(job.bytesPerSec)}/s` : '';
+          const etaTxt = Number.isFinite(job.etaSec) && job.etaSec > 0 ? ` · ~${job.etaSec}s` : '';
+          const sizeTxt = job.total > 0
+            ? `${mt.formatBytes(job.received)} / ${mt.formatBytes(job.total)}`
+            : (job.received > 0 ? mt.formatBytes(job.received) : '');
+          card.innerHTML = `
+            <div class="dc-job-top">
+              <div class="dc-job-title"></div>
+              <span class="dc-status-pill"></span>
+            </div>
+            <div class="dc-job-sub"></div>
+            <div class="dc-progress"><div class="dc-progress-bar" style="width:${Math.max(0, Math.min(100, pct))}%"></div></div>
+            <div class="dc-job-err sub-muted-note"></div>
+            <div class="dc-job-actions"></div>
+          `;
+          card.querySelector('.dc-job-title').textContent = job.title;
+          card.querySelector('.dc-status-pill').textContent = `${STATUS_LABELS[job.status] || job.status} ${pct}%`;
+          card.querySelector('.dc-job-sub').textContent = [String(job.format || '').toUpperCase(), job.quality, sizeTxt].filter(Boolean).join(' · ') + speedTxt + etaTxt;
+          const errEl = card.querySelector('.dc-job-err');
+          errEl.textContent = job.error || '';
+          errEl.classList.toggle('hidden', !job.error);
+          const acts = card.querySelector('.dc-job-actions');
+
+          if (job.status === 'downloading' || job.status === 'converting') {
+            const bCancel = document.createElement('button');
+            bCancel.type = 'button'; bCancel.className = 'pill-btn-sm danger'; bCancel.textContent = 'Hủy';
+            bCancel.onclick = () => mt.downloadManager.cancel(job.id);
+            acts.appendChild(bCancel);
+          } else {
+            if (job.status === 'completed' && job.offlineId) {
+              const bPlay = document.createElement('button');
+              bPlay.type = 'button'; bPlay.className = 'pill-btn-sm'; bPlay.textContent = 'Phát';
+              bPlay.onclick = async () => {
+                const rec = await mt.offlineStore.get(job.offlineId);
+                if (!rec) { showToast('Không tìm thấy tệp ngoại tuyến.'); return; }
+                const all = await mt.offlineStore.list();
+                state.localQueue = all;
+                state.localQueueIndex = Math.max(0, all.findIndex((x) => x.id === rec.id));
+                closeSubModal();
+                playLocalFile(rec);
+              };
+              const bSave = document.createElement('button');
+              bSave.type = 'button'; bSave.className = 'pill-btn-sm'; bSave.textContent = 'Lưu Tệp';
+              bSave.onclick = async () => {
+                const rec = await mt.offlineStore.get(job.offlineId);
+                if (!rec?.blob) { showToast('Không tìm thấy tệp.'); return; }
+                const fname = job.fileName || mt.sanitizeFileName(rec.title, rec.format);
+                const mode = await mt.saveBlobToDevice(rec.blob, fname);
+                if (mode !== 'cancelled') showToast(`Đã xuất tệp: ${fname}`);
+              };
+              acts.append(bPlay, bSave);
+            }
+            if ((job.status === 'failed' || job.status === 'cancelled') && job.retryFn) {
+              const bRetry = document.createElement('button');
+              bRetry.type = 'button'; bRetry.className = 'pill-btn-sm'; bRetry.textContent = 'Thử lại';
+              bRetry.onclick = () => mt.downloadManager.retry(job.id);
+              acts.appendChild(bRetry);
+            }
+            const bDel = document.createElement('button');
+            bDel.type = 'button'; bDel.className = 'pill-btn-sm danger'; bDel.textContent = 'Xóa';
+            bDel.onclick = () => mt.downloadManager.remove(job.id);
+            acts.appendChild(bDel);
+          }
+          list.appendChild(card);
+        }
+      };
+
+      const renderOffline = async () => {
+        const infoEl = $('dcStorageInfo');
+        const listEl = $('dcOfflineList');
+        if (!listEl) return;
+        listEl.innerHTML = '<div class="sub-muted-note">Đang đọc kho ngoại tuyến...</div>';
+        try {
+          const [items, est] = await Promise.all([mt.offlineStore.list(), mt.offlineStore.estimate()]);
+          if (infoEl) {
+            infoEl.textContent = est.quota
+              ? `Bộ nhớ ứng dụng: ${mt.formatBytes(est.usage)} / ${mt.formatBytes(est.quota)} · ${items.length} tệp ngoại tuyến`
+              : `${items.length} tệp ngoại tuyến đang lưu`;
+          }
+          if (!items.length) {
+            listEl.innerHTML = '<div class="sub-muted-note">Chưa có tệp nào được lưu trong Download Center.</div>';
+            return;
+          }
+          listEl.innerHTML = '';
+          for (const rec of items) {
+            const card = document.createElement('div');
+            card.className = 'dc-job-card';
+            card.innerHTML = `
+              <div class="dc-job-top">
+                <div class="dc-job-title"></div>
+                <span class="dc-status-pill"></span>
+              </div>
+              <div class="dc-job-sub"></div>
+              <div class="dc-job-actions"></div>
+            `;
+            card.querySelector('.dc-job-title').textContent = rec.title;
+            card.querySelector('.dc-status-pill').textContent = String(rec.format || '').toUpperCase();
+            card.querySelector('.dc-job-sub').textContent = [rec.author, rec.quality, mt.formatBytes(rec.size), fmtMediaDur(rec.duration)].filter(Boolean).join(' · ');
+            const acts = card.querySelector('.dc-job-actions');
+
+            const bPlay = document.createElement('button');
+            bPlay.type = 'button'; bPlay.className = 'pill-btn-sm'; bPlay.textContent = 'Phát';
+            bPlay.onclick = () => {
+              state.localQueue = items;
+              state.localQueueIndex = Math.max(0, items.findIndex((x) => x.id === rec.id));
+              closeSubModal();
+              playLocalFile(rec);
+            };
+            acts.appendChild(bPlay);
+
+            if (rec.format !== 'mp3') {
+              const bMp3 = document.createElement('button');
+              bMp3.type = 'button'; bMp3.className = 'pill-btn-sm'; bMp3.textContent = 'Xuất MP3';
+              bMp3.onclick = () => {
+                mt.downloadManager.startLocalConvert({
+                  blob: rec.blob,
+                  bitrate: selectedBitrate,
+                  title: rec.title,
+                  artist: rec.author,
+                  duration: rec.duration || 0,
+                  thumbnail: rec.thumbnail || ''
+                });
+                setTab('queue');
+              };
+              acts.appendChild(bMp3);
+            }
+
+            const bSave = document.createElement('button');
+            bSave.type = 'button'; bSave.className = 'pill-btn-sm'; bSave.textContent = 'Lưu Tệp';
+            bSave.onclick = async () => {
+              const fname = mt.sanitizeFileName(rec.title, rec.format || 'mp3');
+              const mode = await mt.saveBlobToDevice(rec.blob, fname);
+              if (mode !== 'cancelled') showToast(`Đã xuất tệp: ${fname}`);
+            };
+            const bDel = document.createElement('button');
+            bDel.type = 'button'; bDel.className = 'pill-btn-sm danger'; bDel.textContent = 'Xóa';
+            bDel.onclick = async () => {
+              await mt.offlineStore.remove(rec.id);
+              renderOffline();
+            };
+            acts.append(bSave, bDel);
+            listEl.appendChild(card);
+          }
+        } catch (err) {
+          listEl.innerHTML = '<div class="sub-muted-note">Không thể đọc kho ngoại tuyến trên trình duyệt này.</div>';
+        }
+      };
+
+      const unsub = mt.downloadManager.subscribe(() => {
+        const countEl = $('dcQueueCount');
+        if (countEl) countEl.textContent = String(mt.downloadManager.jobs.length);
+        if (activeTab === 'queue') renderQueue();
+        if (activeTab === 'offline') renderOffline();
+      });
+
+      setTab(defaultTab);
+      return unsub;
+    });
+  }
+
+  function openOfflineLibraryModal() {
+    const mt = window.ThoTubeMedia;
+    openSubModal('Nhạc & Video Tệp iPhone', `
+      <div class="ctrl-row" style="gap:8px;">
+        <button id="offPickFilesBtn" class="btn-primary-sm" type="button" style="flex:1;">+ Chọn tệp từ iPhone</button>
+        <button id="offOpenDcBtn" class="btn-glass-sm" type="button">Download Center</button>
+      </div>
+      <div class="ctrl-row" style="gap:8px;">
+        <button id="offShuffleBtn" class="btn-glass-sm" type="button" style="flex:1;"></button>
+        <button id="offRepeatBtn" class="btn-glass-sm" type="button" style="flex:1;"></button>
+      </div>
+      <div class="ctrl-row" style="gap:8px;">
+        <input id="offSearchInput" class="sub-input" style="flex:1;" type="search" maxlength="100" placeholder="Tìm tên bài hát hoặc video..." />
+      </div>
+      <div class="dc-tabs" id="offFilterRow">
+        <button type="button" class="dc-tab active" data-off-filter="all">Tất cả</button>
+        <button type="button" class="dc-tab" data-off-filter="audio">Nhạc</button>
+        <button type="button" class="dc-tab" data-off-filter="video">Video</button>
+      </div>
+      <div id="offListWrap" class="dc-list"></div>
+      <div class="notice-box" style="margin-top:4px;">
+        Hỗ trợ MP3, M4A, AAC, WAV, MP4 phát nền khi tắt màn hình và dùng EQ / Đổi tone / Giảm giọng. Bộ nhớ PWA (IndexedDB) có thể bị iOS dọn khi thiếu dung lượng trống; bạn luôn có thể chọn lại từ ứng dụng Tệp hoặc xuất lưu bản sao qua Download Center.
+      </div>
+    `, () => {
+      let filterKind = 'all';
+      const syncPlaybackModes = () => {
+        const repeatLabels = { none: 'Lặp: Tắt', all: 'Lặp: Danh sách', one: 'Lặp: 1 bài' };
+        const shBtn = $('offShuffleBtn');
+        const rpBtn = $('offRepeatBtn');
+        shBtn.textContent = state.localShuffle ? 'Trộn bài: Bật' : 'Trộn bài: Tắt';
+        shBtn.setAttribute('aria-pressed', String(state.localShuffle));
+        rpBtn.textContent = repeatLabels[state.localRepeat] || repeatLabels.none;
+        rpBtn.setAttribute('aria-pressed', String(state.localRepeat !== 'none'));
+      };
+
+      $('offPickFilesBtn').onclick = () => els.localAudioInput.click();
+      $('offOpenDcBtn').onclick = () => openDownloadCenter(state.currentVideo, 'offline');
+      $('offShuffleBtn').onclick = () => { state.localShuffle = !state.localShuffle; syncPlaybackModes(); };
+      $('offRepeatBtn').onclick = () => {
+        const order = ['none', 'all', 'one'];
+        state.localRepeat = order[(order.indexOf(state.localRepeat) + 1) % order.length];
+        syncPlaybackModes();
+      };
+      $('offSearchInput').addEventListener('input', () => renderList());
+      $('offFilterRow').querySelectorAll('[data-off-filter]').forEach((btn) => {
+        btn.onclick = () => {
+          filterKind = btn.dataset.offFilter;
+          $('offFilterRow').querySelectorAll('[data-off-filter]').forEach((b) => b.classList.toggle('active', b === btn));
+          renderList();
+        };
+      });
+
+      const detectEntryKind = (entry) => {
+        if (entry.kind === 'video' || entry.kind === 'audio') return entry.kind;
+        const n = String(entry.name || entry.type || '').toLowerCase();
+        return n.includes('video') || /\.(mp4|mov|m4v)$/.test(n) ? 'video' : 'audio';
+      };
+
+      const renderList = async () => {
+        const wrap = $('offListWrap');
+        if (!wrap) return;
+        const query = ($('offSearchInput')?.value || '').trim().toLowerCase();
+        let saved = [];
+        if (mt?.offlineStore) {
+          try { saved = await mt.offlineStore.list(); } catch (_) {}
+        }
+        const sessionItems = state.localQueue.filter((x) => x instanceof File);
+        const combined = [
+          ...sessionItems.map((file, idx) => ({ source: 'session', index: idx, entry: file, title: file.name.replace(/\.[^.]+$/, ''), author: 'Tệp vừa chọn', kind: detectEntryKind(file), size: file.size, format: (file.name.split('.').pop() || '').toUpperCase() })),
+          ...saved.map((rec, idx) => ({ source: 'idb', index: idx, entry: rec, title: rec.title, author: rec.author || 'Đã lưu ngoại tuyến', kind: detectEntryKind(rec), size: rec.size, format: String(rec.format || '').toUpperCase(), duration: rec.duration || 0 }))
+        ].filter((row) => {
+          if (filterKind !== 'all' && row.kind !== filterKind) return false;
+          if (query && !row.title.toLowerCase().includes(query) && !row.author.toLowerCase().includes(query)) return false;
+          return true;
+        });
+
+        if (!combined.length) {
+          wrap.innerHTML = '<div class="sub-muted-note">Chưa có tệp phù hợp. Bấm "+ Chọn tệp từ iPhone" để mở nhiều bài MP3, M4A, WAV hoặc MP4.</div>';
+          return;
+        }
+        wrap.innerHTML = '';
+        for (const row of combined) {
+          const isCurrent = state.playerMode === 'native' && state.activeNativeFile === row.entry;
+          const card = document.createElement('div');
+          card.className = 'dc-job-card' + (isCurrent ? ' active' : '');
+          card.innerHTML = `
+            <div class="dc-job-top">
+              <div class="dc-job-title"></div>
+              <span class="dc-status-pill"></span>
+            </div>
+            <div class="dc-job-sub"></div>
+            <div class="dc-job-actions"></div>
+          `;
+          card.querySelector('.dc-job-title').textContent = (isCurrent ? '▶ ' : '') + row.title;
+          card.querySelector('.dc-status-pill').textContent = `${row.kind === 'video' ? 'Video' : 'Nhạc'} · ${row.format || 'MEDIA'}`;
+          card.querySelector('.dc-job-sub').textContent = [row.author, mt ? mt.formatBytes(row.size) : '', fmtMediaDur(row.duration)].filter(Boolean).join(' · ');
+          const acts = card.querySelector('.dc-job-actions');
+
+          const bPlay = document.createElement('button');
+          bPlay.type = 'button'; bPlay.className = 'pill-btn-sm'; bPlay.textContent = 'Phát';
+          bPlay.onclick = () => {
+            if (row.source === 'session') {
+              state.localQueue = sessionItems;
+              state.localQueueIndex = row.index;
+            } else {
+              state.localQueue = saved;
+              state.localQueueIndex = row.index;
+            }
+            closeSubModal();
+            playLocalFile(row.entry);
+          };
+          acts.appendChild(bPlay);
+
+          if (row.source === 'session' && mt?.offlineStore) {
+            const bKeep = document.createElement('button');
+            bKeep.type = 'button'; bKeep.className = 'pill-btn-sm'; bKeep.textContent = 'Lưu offline';
+            bKeep.onclick = async () => {
+              try {
+                await mt.offlineStore.save({
+                  id: 'local_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+                  title: row.title,
+                  author: 'Tệp trên iPhone',
+                  kind: row.kind,
+                  format: mt.inferExtension(row.entry.name, row.entry.type) || 'mp3',
+                  quality: 'Gốc',
+                  blob: row.entry
+                });
+                showToast('Đã lưu vào thư viện ngoại tuyến');
+                renderList();
+              } catch (err) {
+                showToast(err?.message || 'Không thể lưu ngoại tuyến');
+              }
+            };
+            acts.appendChild(bKeep);
+          }
+
+          if (row.source === 'idb' && mt?.offlineStore) {
+            const bSave = document.createElement('button');
+            bSave.type = 'button'; bSave.className = 'pill-btn-sm'; bSave.textContent = 'Lưu Tệp';
+            bSave.onclick = async () => {
+              const fname = mt.sanitizeFileName(row.title, row.entry.format || 'mp3');
+              await mt.saveBlobToDevice(row.entry.blob, fname);
+            };
+            const bDel = document.createElement('button');
+            bDel.type = 'button'; bDel.className = 'pill-btn-sm danger'; bDel.textContent = 'Xóa';
+            bDel.onclick = async () => {
+              await mt.offlineStore.remove(row.entry.id);
+              renderList();
+            };
+            acts.append(bSave, bDel);
+          }
+          wrap.appendChild(card);
+        }
+      };
+
+      syncPlaybackModes();
+      renderList();
+    });
   }
 
   function handleFunctionAction(fn) {
@@ -2110,48 +2883,11 @@
         break;
 
       case 'download':
-        openSubModal('Tải tệp', `
-          <p class="sub-muted-note" style="margin:0;">Mở liên kết HTTPS trực tiếp đến tệp bạn có quyền tải. Trong Safari, dùng thông báo Tải xuống hoặc Chia sẻ → Lưu vào Tệp.</p>
-          <label for="approvedUrl">Liên kết trực tiếp</label>
-          <input id="approvedUrl" class="sub-input" type="url" inputmode="url" maxlength="2048" autocomplete="off" placeholder="https://example.com/audio.mp3" />
-          <a id="approvedOpen" class="studio-action approved-link hidden" target="_blank" rel="noopener noreferrer" download>Mở / Tải xuống</a>
-          <p id="approvedHint" class="sub-muted-note" style="margin:0;" aria-live="polite"></p>
-          <a id="officialOffline" class="studio-action approved-link" target="_blank" rel="noopener noreferrer">
-            Mở phương thức lưu của YouTube
-          </a>
-        `, () => {
-          const input = $('approvedUrl');
-          const open = $('approvedOpen');
-          const hint = $('approvedHint');
-          const id = state.currentVideo?.videoId;
-          $('officialOffline').href = /^[A-Za-z0-9_-]{11}$/.test(id || '')
-            ? 'https://www.youtube.com/watch?v=' + id
-            : 'https://support.google.com/youtube/answer/11977233?hl=vi';
-          input.addEventListener('input', () => {
-            open.classList.add('hidden');
-            open.removeAttribute('href');
-            hint.textContent = '';
-            if (!input.value.trim()) return;
-            try {
-              const target = new URL(input.value.trim());
-              if (target.protocol !== 'https:' || target.username || target.password) throw new Error();
-              const host = target.hostname.toLowerCase().replace(/\.$/, '');
-              const restricted = ['youtube.com', 'youtu.be', 'youtube-nocookie.com', 'googlevideo.com'];
-              if (restricted.some(domain => host === domain || host.endsWith('.' + domain))) {
-                hint.textContent = 'Dùng phương thức lưu trực tiếp trong YouTube.';
-                return;
-              }
-              open.href = target.href;
-              open.classList.remove('hidden');
-            } catch (_) {
-              hint.textContent = 'Nhập URL HTTPS hợp lệ.';
-            }
-          });
-        });
+        openDownloadCenter(state.currentVideo, 'mp4');
         break;
 
       case 'localfile':
-        els.localAudioInput.click();
+        openOfflineLibraryModal();
         break;
 
       case 'sleep':
@@ -2520,7 +3256,7 @@
         syncMiniPlayback(playing);
         updateMediaPositionState();
         if (event === 'pause') saveLocalPosition();
-        if (event === 'ended' && state.localQueue.length > 1) playLocalQueueStep(1);
+        if (event === 'ended') playLocalQueueStep(1, true);
       });
     }
     let lastPosSave = 0;
@@ -2557,6 +3293,8 @@
     els.watchSavePlaylistBtn.onclick = addCurrentToPlaylist;
     els.watchLyricsBtn.onclick = () => handleFunctionAction('lyrics');
     els.watchDualBtn.onclick = () => handleFunctionAction('dual');
+    if (els.watchDownloadBtn) els.watchDownloadBtn.onclick = () => openDownloadCenter(state.currentVideo, 'mp4');
+    if (els.miniDownloadBtn) els.miniDownloadBtn.onclick = () => openDownloadCenter(state.currentVideo, 'mp4');
 
     els.dualSearchBtn.onclick = () => runDualSearch(els.dualSearchInput.value);
     els.dualSearchInput.addEventListener('keydown', (e) => {
@@ -2607,14 +3345,13 @@
       swipeStart = null;
     });
 
-    els.closeSubModalBtn.onclick = () => {
-      lyricsAbortCtrl?.abort();
-      els.subModal.classList.add('hidden');
-    };
+    els.closeSubModalBtn.onclick = closeSubModal;
 
     document.querySelectorAll('.modal-backdrop').forEach((bd) => {
       bd.addEventListener('click', (e) => {
-        if (e.target === bd) bd.classList.add('hidden');
+        if (e.target !== bd) return;
+        if (bd === els.subModal) closeSubModal();
+        else bd.classList.add('hidden');
       });
     });
 
@@ -2660,7 +3397,7 @@
       } else if (!els.functionsModal.classList.contains('hidden')) {
         els.functionsModal.classList.add('hidden');
       } else if (!els.subModal.classList.contains('hidden')) {
-        els.subModal.classList.add('hidden');
+        closeSubModal();
       } else if (!els.donateModal.classList.contains('hidden')) {
         els.donateModal.classList.add('hidden');
       } else if (state.currentVideo && !state.isMinimized) {
@@ -2720,6 +3457,7 @@
         state.localQueueIndex = 0;
         playLocalFile(files[0]);
         if (els.subModal.classList.contains('audio-studio') && !els.subModal.classList.contains('hidden')) openAudioStudio();
+        else if (!els.subModal.classList.contains('hidden') && els.subModalTitle.textContent.includes('Nhạc Tệp')) openOfflineLibraryModal();
       }
       e.target.value = '';
     });
