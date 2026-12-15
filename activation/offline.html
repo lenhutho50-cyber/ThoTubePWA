@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="vi">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0f0f0f">
+<title>Tho Tube · Nhạc Tệp iPhone</title>
+<style>
+  html{color-scheme:dark;background:#0f0f0f;color:white;font:16px system-ui}
+  body{max-width:520px;margin:auto;padding:max(env(safe-area-inset-top),24px) 16px max(env(safe-area-inset-bottom),24px)}
+  h1{font-size:22px}p{line-height:1.5;color:#ddd}a{color:white}
+  video,button{width:100%;border-radius:14px;margin:5px 0}
+  video{max-height:40vh;background:black}button{background:#242424;color:white;border:0;font:inherit;text-align:left;min-height:48px;padding:12px;overflow-wrap:anywhere}
+</style>
+<h1>Tho Tube · Nhạc Tệp iPhone</h1>
+<p id="status" role="status">Đang ngoại tuyến. Bạn vẫn có thể phát các tệp đã lưu trên máy.</p>
+<p><a href="/">Kết nối lại Tho Tube</a></p>
+<video controls playsinline hidden></video>
+<div id="list"></div>
+<script>
+  const statusEl = document.querySelector('#status');
+  const player = document.querySelector('video');
+  const list = document.querySelector('#list');
+  let currentURL, selected = 0;
+  const failure = () => { statusEl.textContent = 'Không đọc được thư viện. Hãy mở lại Tho Tube khi có mạng.'; };
+  window.addEventListener('online', () => { statusEl.textContent = 'Đã có mạng. Chọn kết nối lại khi bạn muốn quay về ứng dụng.'; });
+  const open = indexedDB.open('ThoTubeOfflineDB');
+  open.onupgradeneeded = () => open.transaction.abort();
+  open.onerror = failure;
+  open.onsuccess = () => {
+    const db = open.result;
+    db.onversionchange = () => db.close();
+    if (!db.objectStoreNames.contains('catalog')) { db.close(); failure(); return; }
+    const catalog = db.transaction('catalog').objectStore('catalog').getAll();
+    catalog.onerror = failure;
+    catalog.onsuccess = () => {
+      if (!catalog.result.length) list.textContent = 'Chưa có tệp nào được lưu trên máy.';
+      for (const item of catalog.result.sort((a,b) => b.createdAt - a.createdAt)) {
+        const button = document.createElement('button');
+        button.textContent = '▶ ' + item.title;
+        button.onclick = () => {
+          const seq = ++selected;
+          const req = db.transaction('media').objectStore('media').get(item.id);
+          req.onerror = failure;
+          req.onsuccess = () => {
+            if (seq !== selected) return;
+            const rec = req.result;
+            if (!rec) return failure();
+            if (currentURL) URL.revokeObjectURL(currentURL);
+            currentURL = URL.createObjectURL(rec.blob || new Blob([rec.bytes], {type:rec.mimeType}));
+            player.hidden = false;
+            player.src = currentURL;
+            statusEl.textContent = item.title;
+            player.play().catch(() => { statusEl.textContent = 'Chạm nút phát để nghe ' + item.title; });
+          };
+        };
+        list.append(button);
+      }
+    };
+  };
+</script>
+</html>

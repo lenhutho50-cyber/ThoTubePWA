@@ -2,7 +2,8 @@
   'use strict';
 
   const DB_NAME = 'ThoTubeOfflineDB';
-  const DB_VERSION = 1;
+  const DB_VERSION = 2;
+  const CATALOG = 'catalog';
   const STORE_NAME = 'media';
   const MAX_DOWNLOAD_BYTES = 300 * 1024 * 1024;
   const MAX_CONVERT_INPUT_BYTES = 120 * 1024 * 1024;
@@ -115,8 +116,24 @@
           const store = db.createObjectStore(STORE_NAME, { keyPath: 'id' });
           store.createIndex('createdAt', 'createdAt');
         }
+        // Index legacy records one at a time, without changing their original payload.
+        if (!db.objectStoreNames.contains(CATALOG)) {
+          const catalog = db.createObjectStore(CATALOG, { keyPath: 'id' });
+          const cursor = req.transaction.objectStore(STORE_NAME).openCursor();
+          cursor.onsuccess = () => {
+            const entry = cursor.result;
+            if (!entry) return;
+            const { bytes, blob, ...metadata } = entry.value;
+            catalog.put(metadata);
+            entry.continue();
+          };
+        }
       };
-      req.onsuccess = () => resolve(req.result);
+      req.onsuccess = () => {
+        const db = req.result;
+        db.onversionchange = () => db.close();
+        resolve(db);
+      };
       req.onerror = () => reject(req.error || new Error('Không mở được kho ngoại tuyến.'));
     });
   }
@@ -141,8 +158,8 @@
       const mimeType = record.blob.type || 'application/octet-stream';
       const db = await openDb();
       return new Promise((resolve, reject) => {
-        const tx = db.transaction(STORE_NAME, 'readwrite');
-        tx.objectStore(STORE_NAME).put({
+        const tx = db.transaction([STORE_NAME, CATALOG], 'readwrite');
+        const metadata = {
           id: record.id,
           title: String(record.title || 'ThoTube Media').slice(0, 200),
           author: String(record.author || 'Tho Tube').slice(0, 140),
@@ -153,27 +170,22 @@
           duration: Number(record.duration || 0),
           thumbnail: typeof record.thumbnail === 'string' ? record.thumbnail.slice(0, 400) : '',
           createdAt: record.createdAt || Date.now(),
-          mimeType,
-          bytes
-        });
+          mimeType
+        };
+        tx.objectStore(CATALOG).put(metadata);
+        tx.objectStore(STORE_NAME).put({ ...metadata, bytes });
         tx.oncomplete = () => { db.close(); resolve(record.id); };
-        tx.onerror = () => { db.close(); reject(tx.error || new Error('Không lưu được vào kho ngoại tuyến.')); };
+        tx.onabort = () => { db.close(); reject(tx.error || new Error('Không lưu được vào kho ngoại tuyến.')); };
       });
     },
     async list() {
       const db = await openDb();
       return new Promise((resolve, reject) => {
-        const tx = db.transaction(STORE_NAME, 'readonly');
-        const req = tx.objectStore(STORE_NAME).getAll();
+        const tx = db.transaction(CATALOG, 'readonly');
+        const req = tx.objectStore(CATALOG).getAll();
         req.onsuccess = () => {
           db.close();
-          const items = (req.result || []).map((rec) => {
-            if (rec.blob instanceof Blob) return rec;
-            const blob = new Blob([rec.bytes || new ArrayBuffer(0)], { type: rec.mimeType || 'application/octet-stream' });
-            const { bytes: _omit, ...rest } = rec;
-            return { ...rest, blob };
-          }).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
-          resolve(items);
+          resolve(req.result.sort((a, b) => b.createdAt - a.createdAt));
         };
         req.onerror = () => { db.close(); reject(req.error || new Error('Không đọc được danh sách tệp ngoại tuyến.')); };
       });
@@ -198,10 +210,11 @@
     async remove(id) {
       const db = await openDb();
       return new Promise((resolve, reject) => {
-        const tx = db.transaction(STORE_NAME, 'readwrite');
+        const tx = db.transaction([STORE_NAME, CATALOG], 'readwrite');
         tx.objectStore(STORE_NAME).delete(id);
+        tx.objectStore(CATALOG).delete(id);
         tx.oncomplete = () => { db.close(); resolve(); };
-        tx.onerror = () => { db.close(); reject(tx.error); };
+        tx.onabort = () => { db.close(); reject(tx.error); };
       });
     }
   };
@@ -304,7 +317,13 @@
     return out;
   }
 
-  function encodeMp3InWorker({ channels, sampleRate, bitrate, title, artist, album = 'Tho Tube', jpegBytes = null, leftPcm, rightPcm, signal, onProgress }) {
+  // Only one second of converted PCM crosses the worker boundary at a time.
+  const PCM_BLOCK = 1152 * 40;
+  function pcmBlock(audio, channel, pos) {
+    return floatToInt16(audio.getChannelData(channel).subarray(pos, pos + PCM_BLOCK));
+  }
+
+  function encodeMp3InWorker({ channels, sampleRate, bitrate, title, artist, album = 'Tho Tube', jpegBytes = null, audio, signal, onProgress }) {
     return new Promise((resolve, reject) => {
       if (typeof Worker !== 'function') {
         reject(new Error('WORKER_UNAVAILABLE'));
@@ -312,7 +331,7 @@
       }
       let worker;
       try {
-        worker = new Worker('./mp3-worker.js');
+        worker = new Worker('./mp3-worker.js?v=3.4.0');
       } catch (err) {
         reject(new Error('WORKER_UNAVAILABLE'));
         return;
@@ -334,10 +353,20 @@
       }
       signal?.addEventListener('abort', onAbort, { once: true });
 
+      let offset = 0;
       worker.onmessage = (event) => {
         const msg = event.data || {};
-        if (msg.type === 'progress') {
-          onProgress?.(msg.percent);
+        if (settled) return;
+        if (msg.type === 'ready') {
+          if (offset >= audio.length) {
+            worker.postMessage({ type: 'finish' });
+            return;
+          }
+          const left = pcmBlock(audio, 0, offset);
+          const right = channels === 2 ? pcmBlock(audio, 1, offset) : null;
+          offset += left.length;
+          worker.postMessage({ type: 'pcm', left, right }, right ? [left.buffer, right.buffer] : [left.buffer]);
+          onProgress?.(Math.min(96, 15 + Math.round(offset / audio.length * 81)));
         } else if (msg.type === 'done') {
           if (settled) return;
           settled = true;
@@ -357,8 +386,7 @@
         reject(new Error(err?.message || 'WORKER_RUNTIME_ERROR'));
       };
 
-      const transfer = [leftPcm.buffer];
-      if (rightPcm) transfer.push(rightPcm.buffer);
+      const transfer = [];
       let jpegCopy = null;
       if (jpegBytes instanceof Uint8Array && jpegBytes.length) {
         jpegCopy = new Uint8Array(jpegBytes);
@@ -371,10 +399,32 @@
         title,
         artist,
         album,
-        jpegBuffer: jpegCopy ? jpegCopy.buffer : null,
-        leftBuffer: leftPcm.buffer,
-        rightBuffer: rightPcm ? rightPcm.buffer : null
+        type: 'start',
+        jpegBuffer: jpegCopy ? jpegCopy.buffer : null
       }, transfer);
+    });
+  }
+
+  function probeDuration(blob, signal) {
+    return new Promise((resolve, reject) => {
+      const media = document.createElement('audio');
+      const url = URL.createObjectURL(blob);
+      const finish = () => {
+        const duration = media.duration;
+        media.onloadedmetadata = media.onerror = null;
+        clearTimeout(timer);
+        signal?.removeEventListener('abort', finish);
+        media.removeAttribute('src');
+        media.load();
+        URL.revokeObjectURL(url);
+        if (signal?.aborted) reject(new DOMException('Cancelled', 'AbortError'));
+        else resolve(Number.isFinite(duration) ? duration : 0);
+      };
+      const timer = setTimeout(finish, 3500);
+      media.preload = 'metadata';
+      media.onloadedmetadata = media.onerror = finish;
+      signal?.addEventListener('abort', finish, { once: true });
+      media.src = url;
     });
   }
 
@@ -390,6 +440,8 @@
     if (signal?.aborted) throw new DOMException('Cancelled', 'AbortError');
     onProgress?.(5);
 
+    const seconds = await probeDuration(inputBlob, signal);
+    if (seconds > MAX_CONVERT_DURATION_SEC) throw new Error('Thời lượng tệp vượt quá 30 phút.');
     let buf = await inputBlob.arrayBuffer();
     if (signal?.aborted) throw new DOMException('Cancelled', 'AbortError');
 
@@ -409,10 +461,7 @@
     const duration = audioBuffer.duration;
     const channels = Math.min(2, Math.max(1, audioBuffer.numberOfChannels || 1));
     const sampleRate = audioBuffer.sampleRate || 44100;
-    const leftPcm = floatToInt16(audioBuffer.getChannelData(0));
-    const rightPcm = channels === 2 ? floatToInt16(audioBuffer.getChannelData(1)) : null;
-    audioBuffer = null; // Free Float32 PCM memory before encoding starts.
-
+    // Keep the decoded source for fallback. Never duplicate entire channels as Int16.
     let mp3Blob = null;
     let engine = 'worker';
     if (typeof Worker === 'function') {
@@ -424,15 +473,12 @@
           title,
           artist,
           jpegBytes,
-          leftPcm: new Int16Array(leftPcm),
-          rightPcm: rightPcm ? new Int16Array(rightPcm) : null,
+          audio: audioBuffer,
           signal,
           onProgress
         });
       } catch (err) {
-        if (err?.name === 'AbortError' || err?.message !== 'WORKER_UNAVAILABLE') {
-          if (err?.name === 'AbortError') throw err;
-        }
+        if (err?.name === 'AbortError') throw err;
         mp3Blob = null;
       }
     }
@@ -445,14 +491,14 @@
       const tag = buildId3v2Tag({ title, artist, jpegBytes });
       if (tag.length) chunks.push(tag);
 
-      const blockSize = 1152 * 40;
-      const total = leftPcm.length;
+      const blockSize = PCM_BLOCK;
+      const total = audioBuffer.length;
       for (let i = 0; i < total; i += blockSize) {
         if (signal?.aborted) throw new DOMException('Cancelled', 'AbortError');
         const end = Math.min(total, i + blockSize);
-        const lSlice = leftPcm.subarray(i, end);
-        const encoded = rightPcm
-          ? encoder.encodeBuffer(lSlice, rightPcm.subarray(i, end))
+        const lSlice = pcmBlock(audioBuffer, 0, i);
+        const encoded = channels === 2
+          ? encoder.encodeBuffer(lSlice, pcmBlock(audioBuffer, 1, i))
           : encoder.encodeBuffer(lSlice);
         if (encoded.length > 0) chunks.push(new Uint8Array(encoded));
         onProgress?.(Math.min(96, 15 + Math.round((end / total) * 81)));
@@ -465,6 +511,7 @@
       chunks.length = 0;
     }
 
+    audioBuffer = null;
     onProgress?.(100);
     const check = await verifyMediaBlob(mp3Blob, 'mp3');
     if (!check.ok) throw new Error(check.reason || 'Lỗi kiểm tra định dạng MP3 đầu ra.');
@@ -549,7 +596,14 @@
   const jobs = [];
   const listeners = new Set();
 
+  let progressTimer = null;
+  function notifyProgress() {
+    if (!progressTimer) progressTimer = setTimeout(notify, 150);
+  }
+
   function notify() {
+    clearTimeout(progressTimer);
+    progressTimer = null;
     for (const fn of listeners) {
       try { fn(jobs); } catch (_) {}
     }
@@ -598,7 +652,7 @@
           job.percent = p.percent ?? 0;
           job.bytesPerSec = p.bytesPerSec;
           job.etaSec = p.etaSec;
-          notify();
+          notifyProgress();
         }
       });
 
@@ -619,7 +673,7 @@
           signal: ctrl.signal,
           onProgress(pct) {
             job.percent = pct;
-            notify();
+            notifyProgress();
           }
         });
         finalBlob = conv.blob;
@@ -650,6 +704,7 @@
       job.percent = 100;
       job.fileName = sanitizeFileName(job.title, finalFormat);
       job.status = 'completed';
+      job.retryFn = null;
       job.controller = null;
       notify();
       return job;
@@ -678,7 +733,7 @@
         signal: ctrl.signal,
         onProgress(pct) {
           job.percent = pct;
-          notify();
+          notifyProgress();
         }
       });
       const offlineId = 'mp3_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
@@ -701,6 +756,7 @@
       job.percent = 100;
       job.fileName = sanitizeFileName(title || job.title, 'mp3');
       job.status = 'completed';
+      job.retryFn = null;
       job.controller = null;
       notify();
       return job;

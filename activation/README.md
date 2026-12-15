@@ -43,3 +43,20 @@ Giữ tệp mã riêng và để bên ngoài repository. Chỉ chạy lệnh tr�
     npx wrangler deploy --config activation/wrangler.toml
 
 Các bản phát hành cửa vào GitHub Pages chỉ đóng gói trang chuyển tiếp và Service Worker thay thế. Khi mở link cũ, người dùng tới tên miền Worker. Nếu đã thêm icon từ bản công khai, nên thêm lại từ tên miền Worker trước khi dùng mã. Danh sách phát và thiết lập đã lưu trên tên miền cũ thuộc vùng lưu trữ riêng của trình duyệt.
+
+## Kiểm tra bản 3.4.0
+
+Chạy từ thư mục gốc với Node.js 24, OpenSSL, Playwright, Chromium và WebKit. Nếu dùng Chromium cài sẵn, đặt biến CHROMIUM_PATH trỏ đến tệp thực thi.
+
+    node activation/prepare.mjs
+    node --test tests/*.test.*
+    node tests/activation-browser.cjs
+    node tests/iphone.cjs
+    node tests/smoke.cjs
+    npx wrangler deploy --config activation/wrangler.toml --dry-run
+
+Bản dựng kích hoạt dùng mạng để lấy giao diện và xác minh phiên. Khi mạng lỗi, Service Worker chỉ cung cấp trình phát tệp cá nhân đã lưu trong IndexedDB trên máy. Trình phát này không lưu trang đã xác thực, API hay cookie vào Cache Storage. Thư viện tạo danh mục khi mở kho lần đầu sau cập nhật, giữ nguyên các bản ghi media cũ. Nếu cần quay lui, giữ mã đọc IndexedDB v2 vì bản v3.3 chưa mở được kho đã nâng cấp.
+
+Giữ nguyên tên miền và đường dẫn khi phát hành. Mở lại từ biểu tượng với kết nối mạng để lấy bản mới. Từ v3.4, thay đổi phiên bản trong phản hồi /session sẽ hiện thông báo cập nhật trong phiên đang chạy. Không xóa biểu tượng hay dữ liệu trang web để cập nhật.
+
+Trước mỗi lần phát hành, kiểm tra Safari và ứng dụng cài trên iPhone thật, gồm xoay ngang, phát nền, chuyển Wi-Fi sang mạng di động, mở lại ngoại tuyến và đổi bài trong thư viện cũ.

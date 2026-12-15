@@ -4,6 +4,10 @@
 
   async function probeSession(timeoutMs = 5500) {
     const result = await fetch('/session', { cache: 'no-store', signal: AbortSignal.timeout(timeoutMs) });
+    if (result.status === 204) {
+      const version = result.headers?.get('X-ThoTube-Version');
+      if (version) window.dispatchEvent(new CustomEvent('thotube:version', { detail: version }));
+    }
     return result.status;
   }
 
@@ -39,6 +43,7 @@
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden) verifySession();
   });
+  window.addEventListener('thotube:session-expired', () => location.replace('/activate'));
   window.addEventListener('pageshow', verifySession);
   window.addEventListener('online', verifySession);
   setInterval(verifySession, 30_000);

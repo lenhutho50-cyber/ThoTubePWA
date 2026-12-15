@@ -1,5 +1,5 @@
 const CACHE_PREFIX = 'thotube-pwa-';
-const VERSION = '3.3.0';
+const VERSION = '3.4.0';
 const CACHE_NAME = CACHE_PREFIX + 'v' + VERSION + '-s1';
 const ROOT = new URL('./', self.registration.scope);
 const SHELL = [
@@ -7,7 +7,7 @@ const SHELL = [
   'fonts/oswald.woff2',
   'styles.css?v=' + VERSION,
   'media-tools.js?v=' + VERSION,
-  'mp3-worker.js',
+  'mp3-worker.js?v=' + VERSION,
   'app.js?v=' + VERSION,
   'manifest.webmanifest?v=2',
   'icons/apple-touch-icon.png?v=2',

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -21,4 +22,8 @@ for (const file of ['app.js', 'media-tools.js', 'mp3-worker.js', 'styles.css', '
 const html = await readFile(join(root, 'index.html'), 'utf8');
 await writeFile(join(stage, 'index.html'), html.replace('</head>', startupLinks + '\n  <script defer src="/session-guard.js"></script>\n</head>'));
 await copyFile(join(current, 'session-guard.js'), join(stage, 'session-guard.js'));
-await copyFile(join(current, 'private-sw.js'), join(stage, 'sw.js'));
+const offlinePage = (await readFile(join(current, 'offline.html'), 'utf8')).replaceAll('\r\n', '\n');
+const script = offlinePage.split('<script>')[1].split('</script>')[0];
+const hash = createHash('sha256').update(script).digest('base64');
+const worker = await readFile(join(current, 'private-sw.js'), 'utf8');
+await writeFile(join(stage, 'sw.js'), 'const offlinePage = ' + JSON.stringify(offlinePage) + ';\n' + worker.replace('__HASH__', hash));

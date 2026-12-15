@@ -15,7 +15,7 @@
   <link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon.png?v=2" />
   <link rel="icon" type="image/png" sizes="48x48" href="./icons/favicon.png?v=2" />
   <script>try{const t=localStorage.getItem('thotube_theme');if(t==='light'||t==='dark')document.documentElement.dataset.theme=t}catch{}</script>
-  <link rel="stylesheet" href="./styles.css?v=3.3.0" />
+  <link rel="stylesheet" href="./styles.css?v=3.4.0" />
 </head>
 <body>
   <div id="app" class="app-shell">
@@ -26,7 +26,7 @@
 
     <!-- PWA Update Available Banner -->
     <div id="updateBanner" class="status-banner update hidden" role="region" aria-label="Cập nhật phiên bản">
-      <span>✨ Đã có phiên bản mới <strong>Tho Tube v3.3.0</strong></span>
+      <span>✨ Đã có phiên bản mới <strong>Tho Tube</strong></span>
       <div class="banner-actions">
         <button id="applyUpdateBtn" class="btn-primary-xs" type="button">Cập nhật</button>
         <button id="dismissUpdateBtn" class="icon-btn-sm" type="button" aria-label="Để sau">✕</button>
@@ -51,7 +51,7 @@
       </button>
 
       <button id="brandHomeBtn" class="brand-btn" type="button" aria-label="Trang chủ Tho Tube">
-        <img src="./icons/thotube-logo.webp?v=2" alt="Tho Tube" class="brand-logo" />
+        <img src="./icons/favicon.png?v=2" width="32" height="32" alt="Tho Tube" class="brand-logo" />
         <span class="premium-wordmark">Premium</span>
       </button>
 
@@ -192,7 +192,7 @@
     <!-- Mini Player Bar (when watch is minimized) -->
     <div id="miniPlayerBar" class="mini-player-bar hidden" role="region" aria-label="Trình phát thu nhỏ">
       <button id="miniPlayerInfo" class="mini-player-info" type="button" aria-label="Mở trình phát">
-        <img id="miniPlayerThumb" src="./icons/icon-192.png?v=2" alt="" />
+        <img id="miniPlayerThumb" alt="" />
         <div class="mini-player-text">
           <strong id="miniPlayerTitle">Đang phát</strong>
           <span id="miniPlayerSub">Tho Tube</span>
@@ -355,7 +355,7 @@
 
         <div class="sheet-footer" style="grid-template-columns: minmax(0, 1fr);">
           <button id="openDonateFromSheet" class="sheet-footer-btn" type="button">ỦNG HỘ TÁC GIẢ</button>
-          <button id="openSettingsFromSheet" class="sheet-footer-btn hidden" type="button" hidden>Cài đặt · v3.3.0</button>
+          <button id="openSettingsFromSheet" class="sheet-footer-btn hidden" type="button" hidden>Cài đặt · v3.4.0</button>
         </div>
       </div>
     </div>
@@ -369,7 +369,7 @@
         </div>
         <p class="donate-sub">Cảm ơn bạn đã đồng hành! Ủng hộ hoàn toàn tự nguyện.</p>
         <div class="qr-card">
-          <img src="./icons/thotube-donate-qr.png" alt="VietQR LE NHU THO Timo Bank" />
+          <img data-src="./icons/thotube-donate-qr.png" decoding="async" alt="VietQR LE NHU THO Timo Bank" />
         </div>
         <div class="bank-card">
           <div class="bank-title">Timo Digital Bank by BVBank · LE NHU THO</div>
@@ -422,7 +422,7 @@
     <div id="toast" class="toast hidden"></div>
   </div>
 
-  <script defer src="./media-tools.js?v=3.3.0"></script>
-  <script defer src="./app.js?v=3.3.0"></script>
+  <script defer src="./media-tools.js?v=3.4.0"></script>
+  <script defer src="./app.js?v=3.4.0"></script>
 </body>
 </html>

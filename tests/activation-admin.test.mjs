@@ -199,7 +199,12 @@ test('activation worker proxies /api/feed only for active sessions', async () =>
     };
     const enriched = await worker.fetch(new Request(origin + '/api/feed?action=trending', { headers: { Cookie: cookie } }), env, ctx);
     assert.equal(enriched.status, 200);
-    const enrichedJson = await enriched.json();
+    const base = await enriched.json();
+    assert.equal(base[0].videoId, 'bbbbbbbbbbb');
+    assert.equal(base[0].viewCount, 0);
+    const detail = await worker.fetch(new Request(origin + '/api/feed?action=video&id=bbbbbbbbbbb', { headers: { Cookie: cookie } }), env, ctx);
+    assert.equal(detail.status, 200);
+    const enrichedJson = [await detail.json()];
     assert.equal(enrichedJson[0].viewCount, 13619);
     assert.equal(enrichedJson[0].published, 1797206400);
     assert.equal(enrichedJson[0].channelHandle, '@livechannel');

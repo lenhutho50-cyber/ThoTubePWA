@@ -78,58 +78,27 @@ function buildId3v2Tag({ title, artist, album = 'Tho Tube', jpegBytes = null }) 
   return tag;
 }
 
-self.onmessage = (event) => {
+let encoder;
+const chunks = [];
+self.onmessage = ({ data }) => {
   try {
-    const {
-      channels,
-      sampleRate,
-      bitrate,
-      title,
-      artist,
-      album,
-      jpegBuffer,
-      leftBuffer,
-      rightBuffer
-    } = event.data || {};
-
-    if (!self.lamejs?.Mp3Encoder) {
-      throw new Error('Không khởi tạo được bộ mã hóa MP3 trong Web Worker.');
+    if (data.type === 'start') {
+      const { channels, sampleRate, bitrate, title, artist, album, jpegBuffer } = data;
+      encoder = new self.lamejs.Mp3Encoder(channels, sampleRate, bitrate);
+      const tag = buildId3v2Tag({ title, artist, album, jpegBytes: jpegBuffer && new Uint8Array(jpegBuffer) });
+      if (tag.length) chunks.push(tag.buffer);
+    } else if (data.type === 'pcm') {
+      const encoded = data.right ? encoder.encodeBuffer(data.left, data.right) : encoder.encodeBuffer(data.left);
+      if (encoded.length) chunks.push(new Uint8Array(encoded).buffer);
+    } else if (data.type === 'finish') {
+      const tail = encoder.flush();
+      if (tail.length) chunks.push(new Uint8Array(tail).buffer);
+      self.postMessage({ type: 'done', buffers: chunks }, chunks);
+      return;
+    } else {
+      throw new Error('Phiên bản bộ mã hóa không tương thích.');
     }
-    const leftPcm = new Int16Array(leftBuffer);
-    const rightPcm = rightBuffer ? new Int16Array(rightBuffer) : null;
-    const jpegBytes = jpegBuffer ? new Uint8Array(jpegBuffer) : null;
-
-    const encoder = new self.lamejs.Mp3Encoder(channels, sampleRate, bitrate);
-    const chunks = [];
-    const tag = buildId3v2Tag({ title, artist, album, jpegBytes });
-    if (tag.length) chunks.push(tag.buffer);
-
-    const blockSize = 1152 * 40;
-    const total = leftPcm.length;
-    let lastPct = 15;
-    for (let i = 0; i < total; i += blockSize) {
-      const end = Math.min(total, i + blockSize);
-      const encoded = rightPcm
-        ? encoder.encodeBuffer(leftPcm.subarray(i, end), rightPcm.subarray(i, end))
-        : encoder.encodeBuffer(leftPcm.subarray(i, end));
-      if (encoded.length > 0) {
-        const copy = new Uint8Array(encoded);
-        chunks.push(copy.buffer);
-      }
-      const pct = Math.min(96, 15 + Math.round((end / total) * 81));
-      if (pct !== lastPct) {
-        lastPct = pct;
-        self.postMessage({ type: 'progress', percent: pct });
-      }
-    }
-
-    const tail = encoder.flush();
-    if (tail.length > 0) {
-      const copyTail = new Uint8Array(tail);
-      chunks.push(copyTail.buffer);
-    }
-
-    self.postMessage({ type: 'done', buffers: chunks }, chunks);
+    self.postMessage({ type: 'ready' });
   } catch (err) {
     self.postMessage({ type: 'error', message: err?.message || 'Lỗi mã hóa MP3 trong Web Worker.' });
   }

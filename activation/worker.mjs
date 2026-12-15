@@ -5,7 +5,7 @@ import { reply, redirect, hex, hash, readForm, rateLimited, cookieValue, sameOri
 const COOKIE = '__Host-thotube_session';
 const DEFAULT_FEED_ORIGIN = 'https://yt.chocolatemoo53.com';
 const FEED_MAX_BYTES = 1_500_000;
-const FEED_TIMEOUT_MS = 5500;
+const FEED_TIMEOUT_MS = 3700;
 const PUBLIC_FILES = new Set([
   '/manifest.webmanifest', '/sw.js', '/icons/apple-touch-icon.png',
   '/icons/favicon.png', '/icons/icon-192.png', '/icons/icon-512.png', '/icons/thotube-logo.webp',
@@ -31,18 +31,19 @@ function activationPage(message, status = 200) {
     'body{margin:0;min-height:100svh;display:grid;place-items:center;background:#151419;color:#fff;font:16px system-ui;' +
     'padding:max(24px,env(safe-area-inset-top)) max(20px,env(safe-area-inset-right)) max(24px,env(safe-area-inset-bottom)) max(20px,env(safe-area-inset-left))}' +
     'main{width:min(100%,420px);padding:24px;border:1px solid #433d46;border-radius:18px;background:#201e24}' +
-    'img{display:block;width:104px;height:auto;margin:0 auto 18px}' +
+    'img{display:block;width:104px;height:104px;margin:0 auto 18px}' +
     'h1{font-size:25px;margin:0 0 8px}p{color:#d7cfd9;line-height:1.5}label{display:block;margin-top:22px}' +
     'input,button{width:100%;min-height:48px;margin-top:9px;border-radius:8px;font:inherit}' +
     'input{border:1px solid #7d7384;padding:10px 12px;background:#151419;color:#fff}' +
     'button{border:0;padding:10px 14px;background:#b71b3b;color:#fff;font-weight:700;cursor:pointer}' +
-    '.message{color:#ffb2c0}details{margin-top:20px;color:#dfd6e1;font-size:14px}</style></head><body>' +
-    '<main><img src="/icons/thotube-logo.webp?v=2" alt="Tho Tube"><h1>Kích hoạt Tho Tube</h1>' +
-    '<p>Nhập mã bạn được cấp để mở ứng dụng.</p>' + notice +
+    '.message{color:#ffb2c0}details{margin-top:20px;color:#dfd6e1;font-size:14px}summary{min-height:44px;line-height:44px;cursor:pointer}' +
+    '@media(max-height:480px){body{padding-block:8px}main{padding:12px 18px}img{width:52px;height:52px;float:right;margin:0 0 4px 6px}h1{font-size:21px}p,label,details{margin:6px 0}input,button{margin-top:4px}}</style></head><body>' +
+    '<main><img width="104" height="104" src="/icons/apple-touch-icon.png?v=2" alt="Tho Tube"><h1>Kích hoạt Tho Tube</h1>' +
+    '<p>Trên iPhone, hãy cài vào Màn hình chính rồi mở từ biểu tượng trước khi nhập mã.</p>' + notice +
     '<form method="post" action="/activate"><label for="code">Mã kích hoạt</label>' +
-    '<input id="code" name="code" type="text" maxlength="48" autocapitalize="characters" autocorrect="off" spellcheck="false" autocomplete="off" required>' +
+    '<input id="code" name="code" type="text" placeholder="THO-XXXX-…-XXXX" maxlength="48" autocapitalize="characters" autocorrect="off" spellcheck="false" autocomplete="off" required>' +
     '<button type="submit">Kích hoạt</button></form>' +
-    '<details><summary>Cài trên iPhone</summary><p>Mở link trong Safari, chọn Chia sẻ, rồi Thêm vào Màn hình chính. Mở từ biểu tượng vừa thêm trước khi nhập mã.</p></details>' +
+    '<details><summary>Cài trên iPhone</summary><p>Mở link trong Safari, chọn Chia sẻ, rồi Thêm vào Màn hình chính. Mở từ biểu tượng vừa thêm trước khi nhập mã. Mỗi mã chỉ dùng một lần. Khi đổi máy hoặc xóa dữ liệu, hãy liên hệ người cấp mã.</p></details>' +
     '</main></body></html>', {
     status,
     headers: {
@@ -219,60 +220,6 @@ function feedVideoMetadata(item) {
   return result;
 }
 
-async function enrichMissingItems(origin, items, maxMs = 2000, cache, ctx, cacheOrigin) {
-  const candidates = items.filter((it) => (!it.viewCount || !it.published || !it.authorAvatar)).slice(0, 12);
-  if (!candidates.length) return items;
-  const deadline = Date.now() + maxMs;
-  const enriched = new Map();
-  let cursor = 0;
-  const workerCount = Math.min(3, candidates.length);
-  await Promise.all(Array.from({ length: workerCount }, async () => {
-    while (cursor < candidates.length) {
-      const it = candidates[cursor++];
-      const rem = deadline - Date.now();
-      if (rem <= 150) break;
-      const vidCacheKey = cache ? new Request(new URL('/cache/v4/video/' + it.videoId, cacheOrigin)) : null;
-      if (vidCacheKey) {
-        const hit = await cache.match(vidCacheKey).catch(() => null);
-        if (hit) {
-          try {
-            const cachedDetail = await hit.json();
-            if (cachedDetail) { enriched.set(it.videoId, cachedDetail); continue; }
-          } catch (_) {}
-        }
-      }
-      try {
-        const res = await fetch(new URL('/api/v1/videos/' + it.videoId + '?hl=vi', origin), {
-          headers: { Accept: 'application/json' },
-          signal: AbortSignal.timeout(Math.min(1400, rem)),
-          redirect: 'error'
-        });
-        const detail = feedVideoMetadata(await boundedFeedJson(res));
-        if (detail) {
-          enriched.set(it.videoId, detail);
-          if (vidCacheKey && ctx) {
-            ctx.waitUntil(cache.put(vidCacheKey, Response.json(detail, { headers: { 'cache-control': 'public, max-age=180' } })).catch(() => {}));
-          }
-        }
-      } catch (_) {}
-    }
-  }));
-  return items.map((it) => {
-    const d = enriched.get(it.videoId);
-    if (!d) return it;
-    return {
-      ...it,
-      viewCount: d.viewCount ?? it.viewCount,
-      published: d.published ?? it.published,
-      authorId: d.authorId ?? it.authorId,
-      channelHandle: d.channelHandle ?? it.channelHandle,
-      authorAvatar: d.authorAvatar ?? it.authorAvatar,
-      isLive: d.isLive || it.isLive,
-      lengthSeconds: d.lengthSeconds ?? it.lengthSeconds
-    };
-  });
-}
-
 async function handleFeedProxy(url, env, ctx) {
   if (url.search.length > 1600 || url.searchParams.has('upstream')) {
     return Response.json({ error: 'Invalid request' }, { status: 400, headers: { 'cache-control': 'no-store' } });
@@ -283,7 +230,7 @@ async function handleFeedProxy(url, env, ctx) {
   }
   const cache = globalThis.caches?.default;
   const origins = feedOrigins(env.INVIDIOUS_ORIGINS || DEFAULT_FEED_ORIGIN);
-  const cacheUrl = new URL('/cache/v4' + query.target, url.origin);
+  const cacheUrl = new URL('/cache/v5' + query.target, url.origin);
   cacheUrl.searchParams.set('sources', origins.join(','));
   const cacheKey = new Request(cacheUrl);
   const hit = await cache?.match(cacheKey).catch(() => null);
@@ -305,11 +252,8 @@ async function handleFeedProxy(url, env, ctx) {
         const item = feedVideoMetadata(data);
         if (item) { payload = item; break; }
       } else if (Array.isArray(data)) {
-        const base = data.slice(0, 100).map(feedVideoMetadata).filter(Boolean);
-        const needsEnrich = query.action === 'trending' || query.target.includes('features=live');
-        payload = needsEnrich
-          ? await enrichMissingItems(origin, base, Math.min(2000, Math.max(0, deadline - Date.now())), cache, ctx, url.origin)
-          : base;
+        // Visible cards request missing details separately via the cached video endpoint.
+        payload = data.slice(0, 100).map(feedVideoMetadata).filter(Boolean);
         break;
       }
     } catch (_) {}
@@ -319,7 +263,7 @@ async function handleFeedProxy(url, env, ctx) {
   }
   const result = Response.json(payload, {
     headers: {
-      'cache-control': 'public, max-age=' + (query.action === 'trending' ? 120 : 60),
+      'cache-control': 'public, max-age=' + (query.action === 'video' ? 180 : query.action === 'trending' ? 120 : 60),
       'x-content-type-options': 'nosniff'
     }
   });
@@ -335,7 +279,9 @@ export default {
       if (!['GET', 'HEAD'].includes(request.method)) return reply('Method not allowed', { status: 405 });
       if (PUBLIC_FILES.has(url.pathname)) return await env.ASSETS.fetch(request);
       const active = await authorized(request, env.DB);
-      if (url.pathname === '/session') return reply(null, { status: active ? 204 : 401 });
+      if (url.pathname === '/session') return reply(null, {
+        status: active ? 204 : 401, headers: { 'X-ThoTube-Version': '3.4.0' }
+      });
       if (url.pathname === '/activate') return active ? redirect('/') : activationPage();
       if (!active) {
         if (url.pathname === '/' || url.pathname === '/index.html' || request.headers.get('Sec-Fetch-Mode') === 'navigate') {

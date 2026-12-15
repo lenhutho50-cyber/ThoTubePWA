@@ -1,7 +1,8 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = '3.3.0';
+  const APP_VERSION = '3.4.0';
+  const activatedBuild = !!document.querySelector('script[src="/session-guard.js"]');
   const VIDEO_ID = /^[A-Za-z0-9_-]{11}$/;
   const API_CACHE_MS = 120_000;
   const apiCache = new Map();
@@ -231,7 +232,14 @@
   }
 
   // Keep an existing session alive when a worker takes control.
+  let nextRelease = '';
   function initServiceWorker() {
+    window.addEventListener('thotube:version', ({ detail }) => {
+      if (detail === APP_VERSION || detail === nextRelease || !/^\d+\.\d+\.\d+$/.test(detail)) return;
+      nextRelease = detail;
+      els.updateBanner.querySelector('strong').textContent = 'Tho Tube v' + detail;
+      els.updateBanner.classList.remove('hidden');
+    });
     if (!('serviceWorker' in navigator) || !window.isSecureContext) return;
     const announce = (worker) => {
       if (!worker) return;
@@ -239,6 +247,8 @@
       els.updateBanner.classList.remove('hidden');
     };
     navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).then((reg) => {
+      // The activated deployment uses network-only assets and announces via /session.
+      if (activatedBuild) return;
       announce(reg.waiting);
       reg.addEventListener('updatefound', () => {
         const worker = reg.installing;
@@ -304,6 +314,10 @@
     window.addEventListener('online', () => {
       sync();
       showToast('Đã kết nối lại mạng');
+      if (retryFeed && !els.feedSection.hasAttribute('aria-busy')) {
+        if (feedView.startsWith('search:')) searchVideos(feedView.slice(7));
+        else loadFeed(state.category);
+      }
     });
     window.addEventListener('offline', sync);
     sync();
@@ -328,7 +342,11 @@
     signal?.addEventListener('abort', cancel, { once: true });
     const timer = setTimeout(() => controller.abort(new DOMException('Timeout', 'TimeoutError')), timeoutMs);
     try {
-      const res = await fetch(url, { signal: controller.signal, credentials: 'omit' });
+      const res = await fetch(url, { signal: controller.signal, credentials: 'same-origin' });
+      if (new URL(url, location.href).origin === location.origin && [401, 403].includes(res.status)) {
+        window.dispatchEvent(new Event('thotube:session-expired'));
+        throw new DOMException('Phiên đã hết hạn', 'NotAllowedError');
+      }
       if (!res.ok || Number(res.headers.get('content-length')) > 2_000_000) throw new Error('Invalid response: ' + res.status);
       return await res.json();
     } catch (error) {
@@ -347,19 +365,23 @@
     if (signal?.aborted) throw signal.reason;
     if (cached && Date.now() - cached.time < API_CACHE_MS) return cached.items;
 
+    if (navigator.onLine === false) {
+      if (cached) return cached.items;
+      throw new Error('Offline');
+    }
     const endpoint = '/api/v1/' + action + '?' + new URLSearchParams({ region: 'VN', hl: 'vi', ...params });
-    const sameOriginApi = !state.workerUrl && location.protocol === 'https:' && location.hostname.endsWith('.workers.dev')
+    const sameOriginApi = !state.workerUrl && location.protocol === 'https:' && (activatedBuild || location.hostname.endsWith('.workers.dev'))
       ? new URL('/api/feed?' + query, location.origin)
       : null;
     const worker = state.workerUrl && new URL(state.workerUrl);
     if (worker) worker.search = query;
-    const deadline = Date.now() + 10500;
+    const deadline = Date.now() + 7400;
     const attempted = new Set();
     async function trySource(url) {
       if (attempted.has(url) || Date.now() >= deadline) throw new Error('Nguồn video không phản hồi');
       attempted.add(url);
       const isPrimary = url === worker?.href || url === sameOriginApi?.href;
-      const items = await fetchJsonWithTimeout(url, Math.min(isPrimary ? 5200 : 4500, deadline - Date.now()), signal);
+      const items = await fetchJsonWithTimeout(url, Math.min(isPrimary ? 4500 : 2900, deadline - Date.now()), signal);
       if (!Array.isArray(items)) throw new Error('Danh sách không hợp lệ');
       return items;
     }
@@ -370,8 +392,9 @@
       return limited;
     }
     for (const url of [sameOriginApi?.href, worker?.href, ...state.apiInstances.map((host) => new URL(endpoint, host).href)].filter(Boolean).slice(0, 4)) {
-      try { return save(await trySource(url)); } catch (error) { if (signal?.aborted) throw error; }
+      try { return save(await trySource(url)); } catch (error) { if (signal?.aborted || error.name === 'NotAllowedError') throw error; }
     }
+    if (cached) return cached.items;
     try {
       const list = await fetchJsonWithTimeout('https://api.invidious.io/instances.json?sort_by=health', Math.min(2000, Math.max(1, deadline - Date.now())), signal);
       for (const [domain, meta] of (Array.isArray(list) ? list : []).filter((entry) => Array.isArray(entry)).slice(0, 8)) {
@@ -381,10 +404,9 @@
           const items = await trySource(new URL(endpoint, host).href);
           state.apiInstances = [host, ...DEFAULT_INVIDIOUS_POOL.filter((item) => item !== host)];
           return save(items);
-        } catch (error) { if (signal?.aborted) throw error; }
+        } catch (error) { if (signal?.aborted || error.name === 'NotAllowedError') throw error; }
       }
-    } catch (error) { if (signal?.aborted) throw error; }
-    if (cached) return cached.items;
+    } catch (error) { if (signal?.aborted || error.name === 'NotAllowedError') throw error; }
     throw new Error('Không kết nối được nguồn danh sách video');
   }
 
@@ -409,7 +431,12 @@
     }
   } catch (_) {}
 
+  let avatarSaveTimer;
   function persistAvatarCache() {
+    clearTimeout(avatarSaveTimer);
+    avatarSaveTimer = setTimeout(flushAvatars, 300);
+  }
+  function flushAvatars() {
     try {
       const obj = {};
       for (const [k, v] of [...avatarCache.entries()].slice(-100)) obj[k] = v;
@@ -779,8 +806,10 @@
     return feedAbortCtrl.signal;
   }
 
-  function finishFeed(signal, items, message = '') {
+  let retryFeed = false;
+  function finishFeed(signal, items, message = '', retry = false) {
     if ((signal && signal.aborted) || signal !== feedAbortCtrl?.signal) return;
+    retryFeed = retry || navigator.onLine === false;
     state.feedItems = items;
     displayedView = feedView;
     els.feedStatus.textContent = message;
@@ -802,6 +831,35 @@
       renderVideoFeed();
     }
     const [action, params] = CATEGORY_PARAMS[category];
+    const cached = apiCache.get(state.workerUrl + '|' + new URLSearchParams({ action, ...params }));
+    let preview = null;
+    const previewFeed = (pool) => {
+      if (preview || signal.aborted) return;
+      const items = allocateSmartFeed(pool, category, readLocalWatchPrefs());
+      if (!items.length) return;
+      preview = items;
+      finishFeed(signal, items);
+    };
+    if (cached && Date.now() - cached.time >= API_CACHE_MS) {
+      previewFeed(cached.items.map(normalizeItem).filter(Boolean));
+    }
+    const supplement = async (queries, pool) => {
+      const results = await Promise.allSettled(queries.map(async ([bucket, a, p]) => {
+        const data = await apiGet(a, p, signal);
+        const batch = data.map(normalizeItem).filter(Boolean).map(it => ({ ...it, _feedBucket: bucket }));
+        if (batch.length && !signal.aborted) {
+          if (!preview) previewFeed(pool.concat(batch));
+          else if (preview.length < state.visibleCount && state.feedItems === preview) {
+            const seen = new Set(preview.map(item => item.videoId));
+            const extra = allocateSmartFeed(batch, category, readLocalWatchPrefs()).filter(item => !seen.has(item.videoId));
+            preview.push(...extra.slice(0, state.visibleCount - preview.length));
+            renderVideoFeed();
+          }
+        }
+        return batch;
+      }));
+      return results.map(result => result.status === 'fulfilled' ? result.value : []);
+    };
     try {
       const raw = await apiGet(action, params, signal);
       let pool = raw.map(normalizeItem).filter(Boolean);
@@ -816,11 +874,9 @@
             ['bolero', 'search', { q: 'bolero trữ tình chọn lọc' }],
             ['live', 'search', { q: 'trực tiếp giải trí việt nam', features: 'live' }]
           ];
-          const settled = await Promise.allSettled(extraQueries.map(([, a, p]) => apiGet(a, p, signal)));
+          if (validVodCount >= 2) previewFeed(pool);
+          const buckets = await supplement(extraQueries, pool);
           if (signal.aborted) return;
-          const buckets = settled.map((res, idx) => (res.status === 'fulfilled' && Array.isArray(res.value))
-            ? res.value.map(normalizeItem).filter(Boolean).map((it) => ({ ...it, _feedBucket: extraQueries[idx][0] }))
-            : []);
           const maxLen = Math.max(0, ...buckets.map((b) => b.length));
           for (let i = 0; i < maxLen; i++) {
             for (const b of buckets) {
@@ -838,22 +894,27 @@
           ['mv', 'search', { q: 'mv ca nhạc việt nam hay nhất' }],
           ['acoustic', 'search', { q: 'nhạc trẻ acoustic việt nam' }]
         ];
-        const settled = await Promise.allSettled(extraQueries.map(([, a, p]) => apiGet(a, p, signal)));
+        if (validVodCount >= 2) previewFeed(pool);
+        const buckets = await supplement(extraQueries, pool);
         if (signal.aborted) return;
-        settled.forEach((res, idx) => {
-          if (res.status === 'fulfilled' && Array.isArray(res.value)) {
-            pool.push(...res.value.map(normalizeItem).filter(Boolean).map((it) => ({ ...it, _feedBucket: extraQueries[idx][0] })));
-          }
-        });
+        pool.push(...buckets.flat());
       }
 
       const items = allocateSmartFeed(pool, category, readLocalWatchPrefs());
+      if (signal.aborted) return;
+      // Keep cards under the user's finger stable while slow supplemental sources finish.
+      if (preview && state.feedItems === preview && (!cached || els.mainContent.scrollTop > 0)) {
+        const seen = new Set(preview.map(item => item.videoId));
+        preview.push(...items.filter(item => !seen.has(item.videoId)));
+        renderVideoFeed();
+        return;
+      }
       if (items.length) return finishFeed(signal, items);
     } catch (_) {
       if (signal.aborted) return;
     }
     const fallback = category === 'live' ? FALLBACK_FEED.filter((item) => item.isLive) : FALLBACK_FEED;
-    finishFeed(signal, fallback, 'Đang hiển thị gợi ý. Bạn có thể tìm kiếm hoặc dán link YouTube.');
+    finishFeed(signal, fallback, 'Đang hiển thị gợi ý. Bạn có thể tìm kiếm hoặc dán link YouTube.', true);
   }
 
   const DEFAULT_SEARCH_SUGGESTIONS = [
@@ -1017,7 +1078,7 @@
       if (items.length) saveSearchHistory(q, items[0].videoId);
       finishFeed(signal, items, items.length ? '' : 'Không tìm thấy kết quả cho “' + q + '”.');
     } catch (_) {
-      finishFeed(signal, [], 'Tạm chưa tải được tìm kiếm. Bạn vẫn có thể dán link YouTube.');
+      finishFeed(signal, [], 'Tạm chưa tải được tìm kiếm. Bạn vẫn có thể dán link YouTube.', true);
       if (!signal.aborted) {
         const retryCard = document.createElement('div');
         retryCard.className = 'feed-retry-card';
@@ -1134,37 +1195,40 @@
   const enrichQueue = [];
   let enrichActive = 0;
 
+  let metaController = new AbortController();
   function fetchSingleVideoMeta(videoId) {
+    const { signal } = metaController;
     if (!VIDEO_ID.test(videoId)) return Promise.resolve(null);
     const cached = videoMetaCache.get(videoId);
     if (cached && Date.now() - cached.time < API_CACHE_MS) return Promise.resolve(cached.data);
     if (pendingVideoMeta.has(videoId)) return pendingVideoMeta.get(videoId);
 
     const p = (async () => {
-      const sameOrigin = !state.workerUrl && location.protocol === 'https:' && location.hostname.endsWith('.workers.dev')
+      const sameOrigin = !state.workerUrl && location.protocol === 'https:' && (activatedBuild || location.hostname.endsWith('.workers.dev'))
         ? `${location.origin}/api/feed?action=video&id=${encodeURIComponent(videoId)}`
         : '';
       const worker = state.workerUrl ? `${state.workerUrl}?action=video&id=${encodeURIComponent(videoId)}` : '';
       const inv = `${state.apiInstances[0] || DEFAULT_INVIDIOUS_POOL[0]}/api/v1/videos/${encodeURIComponent(videoId)}?hl=vi`;
       const sources = [sameOrigin, worker, inv].filter(Boolean);
-      for (let attempt = 0; attempt < 2; attempt++) {
-        for (const src of sources) {
-          try {
-            const raw = await fetchJsonWithTimeout(src, 3500);
-            if (raw && raw.videoId === videoId) {
-              const norm = normalizeItem(raw);
-              if (norm) {
-                if (videoMetaCache.size >= 300) videoMetaCache.delete(videoMetaCache.keys().next().value);
-                videoMetaCache.set(videoId, { time: Date.now(), data: norm });
-                return norm;
-              }
-            }
-          } catch (_) {}
+      for (const src of sources) {
+        if (signal.aborted || navigator.onLine === false) return null;
+        try {
+          const raw = await fetchJsonWithTimeout(src, 3000, signal);
+          if (raw?.videoId !== videoId) continue;
+          const norm = normalizeItem(raw);
+          if (norm) {
+            if (videoMetaCache.size >= 300) videoMetaCache.delete(videoMetaCache.keys().next().value);
+            videoMetaCache.set(videoId, { time: Date.now(), data: norm });
+            return norm;
+          }
+        } catch (err) {
+          if (signal.aborted || err.name === 'NotAllowedError') return null;
         }
-        if (attempt === 0) await new Promise((r) => setTimeout(r, 350));
       }
       return null;
-    })().finally(() => pendingVideoMeta.delete(videoId));
+    })().finally(() => {
+      if (pendingVideoMeta.get(videoId) === p) pendingVideoMeta.delete(videoId);
+    });
 
     pendingVideoMeta.set(videoId, p);
     return p;
@@ -1185,6 +1249,14 @@
       channelHandle: enriched.channelHandle || item.channelHandle,
       lengthSeconds: enriched.lengthSeconds || item.lengthSeconds
     });
+    const thumb = card.querySelector('.thumb-wrap');
+    const duration = nextLive ? 'TRỰC TIẾP' : formatDuration(item.lengthSeconds);
+    if (duration && thumb) {
+      const badge = thumb.querySelector('.badge-live,.badge-duration') || document.createElement('span');
+      badge.className = nextLive ? 'badge-live' : 'badge-duration';
+      badge.textContent = duration;
+      if (!badge.parentNode) thumb.append(badge);
+    }
     const statsEl = card.querySelector('.video-card-stats');
     if (statsEl) {
       const statsParts = [item.isReplay ? 'Phát lại' : '', item.viewText, item.publishedText].filter(Boolean);
@@ -1208,9 +1280,11 @@
   }
 
   function drainEnrichQueue() {
-    while (enrichActive < 2 && enrichQueue.length) {
+    if (document.hidden || navigator.onLine === false) return;
+    while (enrichActive < (navigator.connection?.saveData ? 1 : 2) && enrichQueue.length) {
       const { card, item } = enrichQueue.shift();
       if (!card.isConnected) continue;
+      metaObserver?.unobserve(card);
       enrichActive += 1;
       fetchSingleVideoMeta(item.videoId)
         .then((enriched) => applyEnrichedMetaToCard(card, item, enriched))
@@ -1225,9 +1299,13 @@
   const metaObserver = typeof IntersectionObserver === 'function'
     ? new IntersectionObserver((entries) => {
         for (const entry of entries) {
-          if (!entry.isIntersecting) continue;
           const card = entry.target;
-          metaObserver.unobserve(card);
+          const queued = enrichQueue.findIndex(task => task.card === card);
+          if (!entry.isIntersecting) {
+            if (queued >= 0) enrichQueue.splice(queued, 1);
+            continue;
+          }
+          if (queued >= 0) continue;
           const item = card._thoItem;
           if (!item || FALLBACK_FEED.some((f) => f.videoId === item.videoId)) continue;
           if (!item.viewCount || (!item.publishedText && !item.isLive) || !item.authorAvatar) {
@@ -1240,6 +1318,11 @@
 
   function renderVideoFeed() {
     if (renderedFeed !== state.feedItems || renderedCount > state.visibleCount) {
+      metaController.abort();
+      metaController = new AbortController();
+      pendingVideoMeta.clear();
+      metaObserver?.disconnect();
+      enrichQueue.length = 0;
       els.videoGrid.replaceChildren();
       renderedFeed = state.feedItems;
       renderedCount = 0;
@@ -1419,7 +1502,7 @@
   }
 
   function startResumeTracker() {
-    if (resumeTimer === null) resumeTimer = setInterval(saveCurrentPosition, 5000);
+    if (!document.hidden && resumeTimer === null) resumeTimer = setInterval(saveCurrentPosition, 5000);
   }
 
   function stopResumeTracker() {
@@ -1633,6 +1716,10 @@
 
   function saveLocalPosition() {
     if (state.playerMode !== 'native' || !state.localFileKey) return;
+    if (els.nativeVideoPlayer.ended) {
+      writeStorage(state.localFileKey, null);
+      return;
+    }
     const sec = els.nativeVideoPlayer.currentTime;
     if (!Number.isFinite(sec) || sec < 3) return;
     try { localStorage.setItem(state.localFileKey, String(Math.floor(sec))); } catch (_) {}
@@ -1679,6 +1766,7 @@
 
   function playYouTubeVideo(item, { autoplay = true } = {}) {
     if (!item || typeof item.videoId !== 'string' || !VIDEO_ID.test(item.videoId)) return;
+    ++localRequest;
     recordLocalWatchPref(item);
     if (state.playerMode === 'yt' && state.currentVideo?.videoId === item.videoId) {
       if (state.isMinimized) restorePlayer();
@@ -1692,7 +1780,7 @@
     enterWatch({ ...item });
     els.playerStage.dataset.aspect = '16:9';
     els.miniPlayerThumb.src = 'https://i.ytimg.com/vi/' + item.videoId + '/mqdefault.jpg';
-    if (item.isLive) openLiveChat(item.videoId);
+    if (item.isLive && !navigator.connection?.saveData) openLiveChat(item.videoId);
     else closeLiveChat();
     mountYtPlayer(item.videoId, autoplay);
   }
@@ -1704,7 +1792,21 @@
     els.nativeVideoPlayer.playbackRate = pitched ? Math.pow(2, state.pitch / 12) : state.speed;
   }
 
-  function playLocalFile(entry) {
+  let localRequest = 0;
+  async function readLocalEntry(entry) {
+    if (entry instanceof Blob || entry?.blob instanceof Blob) return entry;
+    try {
+      const record = entry?.id && await window.ThoTubeMedia.offlineStore.get(entry.id);
+      if (record?.blob) return record;
+    } catch (_) {}
+    showToast('Không tìm thấy tệp đã lưu. Hãy chọn lại từ Tệp.');
+    return null;
+  }
+
+  async function playLocalFile(entry) {
+    const request = ++localRequest;
+    if (entry?.id && !entry.blob) entry = await readLocalEntry(entry);
+    if (request !== localRequest) return;
     if (!entry) return;
     const blob = entry instanceof Blob ? entry : entry.blob;
     if (!(blob instanceof Blob) || blob.size <= 0) {
@@ -1782,8 +1884,10 @@
   }
 
   function closePlayer() {
+    ++localRequest;
     const hadWatch = !!state.currentVideo && !state.isMinimized;
     saveCurrentPosition();
+    saveLocalPosition();
     state.currentVideo = null;
     setMediaMode('none');
     stopYouTube();
@@ -2731,9 +2835,11 @@
             if (rec.format !== 'mp3') {
               const bMp3 = document.createElement('button');
               bMp3.type = 'button'; bMp3.className = 'pill-btn-sm'; bMp3.textContent = 'Xuất MP3';
-              bMp3.onclick = () => {
+              bMp3.onclick = async () => {
+                const source = await readLocalEntry(rec);
+                if (!source || !bMp3.isConnected) return;
                 mt.downloadManager.startLocalConvert({
-                  blob: rec.blob,
+                  blob: source.blob,
                   bitrate: selectedBitrate,
                   title: rec.title,
                   artist: rec.author,
@@ -2749,7 +2855,9 @@
             bSave.type = 'button'; bSave.className = 'pill-btn-sm'; bSave.textContent = 'Lưu Tệp';
             bSave.onclick = async () => {
               const fname = mt.sanitizeFileName(rec.title, rec.format || 'mp3');
-              const mode = await mt.saveBlobToDevice(rec.blob, fname);
+              const source = await readLocalEntry(rec);
+              if (!source) return;
+              const mode = await mt.saveBlobToDevice(source.blob, fname);
               if (mode !== 'cancelled') showToast(`Đã xuất tệp: ${fname}`);
             };
             const bDel = document.createElement('button');
@@ -2766,11 +2874,14 @@
         }
       };
 
+      let completedCount = mt.downloadManager.jobs.filter(job => job.status === 'completed').length;
       const unsub = mt.downloadManager.subscribe(() => {
         const countEl = $('dcQueueCount');
         if (countEl) countEl.textContent = String(mt.downloadManager.jobs.length);
         if (activeTab === 'queue') renderQueue();
-        if (activeTab === 'offline') renderOffline();
+        const completed = mt.downloadManager.jobs.filter(job => job.status === 'completed').length;
+        if (activeTab === 'offline' && completed !== completedCount) renderOffline();
+        completedCount = completed;
       });
 
       setTab(defaultTab);
@@ -2821,7 +2932,15 @@
         state.localRepeat = order[(order.indexOf(state.localRepeat) + 1) % order.length];
         syncPlaybackModes();
       };
-      $('offSearchInput').addEventListener('input', () => renderList());
+      let debounce, catalogPromise, renderId = 0;
+      const refresh = () => {
+        catalogPromise = null;
+        renderList();
+      };
+      $('offSearchInput').addEventListener('input', () => {
+        clearTimeout(debounce);
+        debounce = setTimeout(renderList, 170);
+      });
       $('offFilterRow').querySelectorAll('[data-off-filter]').forEach((btn) => {
         btn.onclick = () => {
           filterKind = btn.dataset.offFilter;
@@ -2842,7 +2961,12 @@
         const query = ($('offSearchInput')?.value || '').trim().toLowerCase();
         let saved = [];
         if (mt?.offlineStore) {
-          try { saved = await mt.offlineStore.list(); } catch (_) {}
+          const sequence = ++renderId;
+          try {
+            catalogPromise ||= mt.offlineStore.list();
+            saved = await catalogPromise;
+          } catch (_) { catalogPromise = null; }
+          if (sequence !== renderId || !wrap.isConnected) return;
         }
         const sessionItems = state.localQueue.filter((x) => x instanceof File);
         const combined = [
@@ -2860,7 +2984,8 @@
         }
         wrap.innerHTML = '';
         for (const row of combined) {
-          const isCurrent = state.playerMode === 'native' && state.activeNativeFile === row.entry;
+          const isCurrent = state.playerMode === 'native' && (state.activeNativeFile === row.entry ||
+            (row.entry.id && row.entry.id === state.activeNativeFile?.id));
           const card = document.createElement('div');
           card.className = 'dc-job-card' + (isCurrent ? ' active' : '');
           card.innerHTML = `
@@ -2906,7 +3031,7 @@
                   blob: row.entry
                 });
                 showToast('Đã lưu vào thư viện ngoại tuyến');
-                renderList();
+                refresh();
               } catch (err) {
                 showToast(err?.message || 'Không thể lưu ngoại tuyến');
               }
@@ -2919,13 +3044,14 @@
             bSave.type = 'button'; bSave.className = 'pill-btn-sm'; bSave.textContent = 'Lưu Tệp';
             bSave.onclick = async () => {
               const fname = mt.sanitizeFileName(row.title, row.entry.format || 'mp3');
-              await mt.saveBlobToDevice(row.entry.blob, fname);
+              const source = await readLocalEntry(row.entry);
+              if (source) await mt.saveBlobToDevice(source.blob, fname);
             };
             const bDel = document.createElement('button');
             bDel.type = 'button'; bDel.className = 'pill-btn-sm danger'; bDel.textContent = 'Xóa';
             bDel.onclick = async () => {
               await mt.offlineStore.remove(row.entry.id);
-              renderList();
+              refresh();
             };
             acts.append(bSave, bDel);
           }
@@ -2935,6 +3061,14 @@
 
       syncPlaybackModes();
       renderList();
+      const known = new Set(mt?.downloadManager.jobs.filter(job => job.status === 'completed').map(job => job.id));
+      const unsubscribe = mt?.downloadManager.subscribe((jobs) => {
+        if (jobs.some(job => job.status === 'completed' && !known.has(job.id))) {
+          for (const job of jobs) if (job.status === 'completed') known.add(job.id);
+          refresh();
+        }
+      });
+      return () => { clearTimeout(debounce); renderId++; unsubscribe?.(); };
     });
   }
 
@@ -3263,15 +3397,32 @@
   }
 
   // ---- Event Wiring ----
+  function openDonate() {
+    const qr = els.donateModal.querySelector('img[data-src]');
+    if (qr && !qr.hasAttribute('src')) qr.src = qr.dataset.src;
+    els.donateModal.classList.remove('hidden');
+  }
+
   function wireEvents() {
+    document.addEventListener('visibilitychange', drainEnrichQueue);
+    window.addEventListener('online', drainEnrichQueue);
     els.applyUpdateBtn.onclick = () => {
-      if (!state.waitingWorker || state.applyingUpdate) return;
+      if ((!state.waitingWorker && !nextRelease) || state.applyingUpdate) return;
+      if (window.ThoTubeMedia?.downloadManager.jobs.some(job => ['queued','downloading','converting'].includes(job.status))) {
+        showToast('Chờ tải hoặc chuyển đổi tệp hoàn tất trước khi cập nhật.');
+        return;
+      }
       if (state.playerMode === 'native') {
         showToast('Đóng tệp đang phát trước khi cập nhật.');
         return;
       }
       state.applyingUpdate = true;
       els.applyUpdateBtn.disabled = true;
+      if (nextRelease) {
+        rememberSession();
+        location.reload();
+        return;
+      }
       state.waitingWorker.postMessage({ type: 'SKIP_WAITING' });
       setTimeout(() => {
         state.applyingUpdate = false;
@@ -3607,7 +3758,7 @@
 
     els.openDonateFromSheet.onclick = () => {
       els.functionsModal.classList.add('hidden');
-      els.donateModal.classList.remove('hidden');
+      openDonate();
     };
     els.openSettingsFromSheet.onclick = () => {
       els.functionsModal.classList.add('hidden');
@@ -3664,7 +3815,7 @@
         } else if (tab === 'playlist') {
           handleFunctionAction('playlist');
         } else if (tab === 'donate') {
-          els.donateModal.classList.remove('hidden');
+          openDonate();
         }
       };
     });
@@ -3691,6 +3842,7 @@
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) {
         saveCurrentPosition();
+        stopResumeTracker();
         saveLocalPosition();
         return;
       }
@@ -3747,6 +3899,9 @@
   }
 
   // ---- Init ----
+  if (navigator.connection?.saveData || navigator.deviceMemory <= 2) {
+    document.documentElement.classList.add('reduce-effects');
+  }
   initServiceWorker();
   initNetworkStatus();
   applyTheme(state.theme);

@@ -2300,3 +2300,15 @@ body::-webkit-scrollbar,
 .bottom-nav .nav-item.active {
   background: var(--glass-active-bg);
 }
+
+/* Retain the same controls and geometry on devices requesting fewer effects. */
+@media (prefers-reduced-transparency: reduce), (prefers-reduced-motion: reduce) {
+  .bottom-nav, .glass-panel, .mini-player-bar, .audio-studio .sub-sheet {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+.reduce-effects :is(.bottom-nav,.glass-panel,.mini-player-bar,.sub-sheet) {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
