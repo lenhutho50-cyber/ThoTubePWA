@@ -81,3 +81,9 @@ Cloudflare đã tự chạy lúc 22:30 ngày 29/12/2026 giờ Việt Nam trên 4
 - Bỏ hẳn lời nhắc cài đặt ở đầu trang và xử lý đóng lời nhắc. Giữ nguyên thông báo cập nhật và ngoại tuyến.
 - Ô tìm kiếm chỉ có một nút xóa khi có nội dung. Kiểm thử tự động việc xóa và giữ tiêu điểm.
 - Chromium và WebKit qua kiểm thử giao diện và cập nhật. WebKit mô phỏng iPhone 17 với giao diện cục bộ và API đang chạy đã tải từ 12 lên 24 video, tìm kiếm, xoay ngang và dọc rồi thu nhỏ cùng iframe. Chưa thử iPhone thật. WebKit Windows không phát được tệp mẫu cục bộ, đã kiểm tra giao diện báo lỗi.
+
+### 4.1.5 · Mini Player trên điện thoại nằm ngang
+
+- Tách video và nút điều khiển sang bên phải, giữ khoảng trống cho vùng an toàn. Mở lại khi đang nằm ngang sẽ vào toàn màn hình ngay, giữ iframe hiện tại.
+- Chromium và WebKit đã qua bốn cấu hình ngang, gồm hai cấu hình 756 × 352 với vùng an toàn khác nhau, 667 × 320 và 874 × 402. Kiểm tra kích thước, vị trí, xoay về dọc và số lần tải video. Đã xem ảnh WebKit với dữ liệu thật. Chưa kiểm tra iPhone thật.
+- 8 kiểm thử tự động và Worker dry-run thành công. WebKit Windows từ chối tệp mẫu, kiểm tra được giao diện báo lỗi. Luồng tệp cục bộ chạy trên Chromium.

@@ -351,7 +351,7 @@ async function healthResponse(db) {
   const {runs=[],...data} = row?.data || {};
   const last = runs.at(-1)?.scheduledTime || null;
   const scheduler = !last ? 'unverified' : Date.now()-last > INTERVAL+10*60000 ? 'late' : 'on-time';
-  return Response.json({version:'4.1.4',checkedAt:row?.updated ?? null,...data,
+  return Response.json({version:'4.1.5',checkedAt:row?.updated ?? null,...data,
     scheduler,lastScheduledAt:last,intervalMinutes:30,recordedRuns:runs.length,
     missedIntervals:runs.slice(1).reduce((n,r,i)=>n+Math.max(0,Math.round((r.scheduledTime-runs[i].scheduledTime)/INTERVAL)-1),0),
     recent:runs.slice(-4)}, {headers:{'Cache-Control':'no-store'}});
@@ -447,7 +447,7 @@ export default {
       }
       const active = open || await authorized(request, env.DB);
       if (url.pathname === '/session') return reply(null, {
-        status: active ? 204 : 401, headers: { 'X-ThoTube-Version': '4.1.4' }
+        status: active ? 204 : 401, headers: { 'X-ThoTube-Version': '4.1.5' }
       });
       if (url.pathname === '/activate') return active ? redirect('/') : activationPage();
       if (!active) {
