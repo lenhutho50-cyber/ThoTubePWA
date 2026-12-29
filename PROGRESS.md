@@ -40,3 +40,9 @@ Phiên bản mới hiển thị gợi ý sẵn có ngay và chỉ tải YouTube 
 
 - Chromium phát tệp cục bộ trong kiểm thử. Windows WebKit từ chối cùng tệp trên một trang tối giản, nên lượt WebKit kiểm tra luồng chọn tệp và trạng thái lỗi. Chưa xác minh giải mã tệp, PiP và 60 FPS trên iPhone thật.
 - Service Worker V3 chỉ chủ động reload khi người dùng bấm cập nhật. Một tab còn chạy JavaScript V2 vẫn có thể áp dụng hành vi reload của V2 trong lần chuyển phiên bản đầu tiên.
+## iOS PWA 3.4.1
+
+- Cuộn gần cuối danh sách tự hiện tối đa 12 mục tiếp theo. Trang chủ có thêm tối đa ba truy vấn gợi ý theo chủ đề khi hết danh sách. Loại video trùng ID, giữ nút tải thêm và huỷ yêu cầu khi chuyển danh mục.
+- Nút xoay dùng CSS, dành khoảng trống cho nút thoát và không yêu cầu khoá hướng hệ thống.
+- Playwright Chromium và WebKit Windows qua smoke với nguồn mô phỏng, gồm cuộn, xoay, giữ iframe, cập nhật SW. Bốn kiểm thử Node đạt. Chromium qua kiểm thử ngoại tuyến và MP3. WebKit Windows thiếu AudioContext và từ chối mẫu phát cục bộ. Chưa thử trên iPhone thật.
+- Chờ duyệt trước khi hợp nhất và phát hành Worker.

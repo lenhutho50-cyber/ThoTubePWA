@@ -280,7 +280,7 @@ export default {
       if (PUBLIC_FILES.has(url.pathname)) return await env.ASSETS.fetch(request);
       const active = await authorized(request, env.DB);
       if (url.pathname === '/session') return reply(null, {
-        status: active ? 204 : 401, headers: { 'X-ThoTube-Version': '3.4.0' }
+        status: active ? 204 : 401, headers: { 'X-ThoTube-Version': '3.4.1' }
       });
       if (url.pathname === '/activate') return active ? redirect('/') : activationPage();
       if (!active) {

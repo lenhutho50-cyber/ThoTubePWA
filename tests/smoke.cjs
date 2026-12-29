@@ -23,8 +23,8 @@ const server = createServer(async (req, res) => {
   try {
     let body = await readFile(join(root, rel));
     // Emulate the next complete release on the same URL for the SW upgrade test.
-    if (version !== '3.4.0' && ['sw.js', 'app.js', 'media-tools.js', 'index.html'].includes(rel)) {
-      body = body.toString('utf8').replaceAll('3.4.0', version);
+    if (version !== '3.4.1' && ['sw.js', 'app.js', 'media-tools.js', 'index.html'].includes(rel)) {
+      body = body.toString('utf8').replaceAll('3.4.1', version);
     }
     res.writeHead(200, { 'Content-Type': mime[extname(rel)], 'Cache-Control': 'no-store', Connection: 'close' }).end(body);
   } catch (_) { res.writeHead(404).end(); }
@@ -76,7 +76,7 @@ function youtubeFixture() {
 const fixture = '(' + youtubeFixture.toString() + ')()';
 
 async function smoke(engine, url) {
-  version = '3.4.0';
+  version = '3.4.1';
   const browser = await engine.launch(engine === chromium && process.env.CHROMIUM_PATH
     ? { executablePath: process.env.CHROMIUM_PATH } : {});
   try {
@@ -105,7 +105,8 @@ async function smoke(engine, url) {
       const params = new URL(route.request().url()).searchParams;
       const q = params.get('q');
       if (params.get('type') === 'Music') musicRequests += 1;
-      const curated = q === 'fast' ? [item(90, '<img src=x onerror=alert(1)>')].concat([{ ...item(91), videoId: 'invalid-id' }])
+      const curated = q?.startsWith('du lịch') ? [records[0], item(81, 'New recommendation')]
+        : q === 'fast' ? [item(90, '<img src=x onerror=alert(1)>')].concat([{ ...item(91), videoId: 'invalid-id' }])
         : q === 'slow' ? [item(98, 'Stale')] : q?.includes('trực tiếp') ? [{...item(95,'Livestream'),isLive:true}] : records;
       await delay(q === 'slow' ? 600 : 45);
       await route.fulfill({ json: curated }).catch(() => {});
@@ -116,7 +117,14 @@ async function smoke(engine, url) {
     assert.equal(apiLoads, 0, 'YouTube must remain lazy until the first video');
 
     const main = page.locator('#mainContent');
-    await main.evaluate((el) => { el.scrollTop = 520; });
+    await main.evaluate(el => { el.scrollTop = el.scrollHeight; });
+    await page.waitForFunction(() => document.querySelectorAll('#videoGrid .video-card').length > 12);
+    for (const total of [28, 29]) {
+      await main.evaluate(el => { el.scrollTop = el.scrollHeight; });
+      await page.waitForFunction(n => document.querySelectorAll('#videoGrid .video-card').length === n, total);
+    }
+    assert.equal(await page.getByText('Video QA 0', { exact: true }).count(), 1);
+    await main.evaluate(el => { el.scrollTop = 520; });
     const categoryPosition = await main.evaluate((el) => el.scrollTop);
     await page.locator('[data-cat="music"]').click();
     await page.waitForFunction(() => !document.querySelector('#feedSection').hasAttribute('aria-busy'));
@@ -160,8 +168,18 @@ async function smoke(engine, url) {
     await page.locator('#exitFullscreenBtn').click();
     await page.locator('#watchRotateBtn').click();
     await page.locator('body.force-landscape').waitFor();
+    const stage = await page.locator('#playerStage').boundingBox();
+    const exit = await page.locator('#exitFullscreenBtn').boundingBox();
+    assert(stage.y >= exit.y + exit.height - 1, 'exit must not cover rotated video');
     if (process.env.THOTUBE_QA_SCREENSHOTS) await page.screenshot({path: join(process.env.THOTUBE_QA_SCREENSHOTS, engine.name() + '-landscape.png'),timeout:4000});
     await page.locator('#exitFullscreenBtn').click();
+    const portrait = page.viewportSize();
+    await page.setViewportSize({ width: portrait.height, height: portrait.width });
+    await page.locator('body.in-app-fullscreen').waitFor();
+    await page.setViewportSize(portrait);
+    await page.locator('#exitFullscreenBtn').waitFor({state:'hidden'});
+    assert.equal(await iframe.evaluate(el => el.isConnected), true);
+    assert.equal(await page.evaluate(() => window.mockYT.created), 1);
     await page.locator('#watchSavePlaylistBtn').click();
     await page.locator('#watchLyricsBtn').click();
     await page.getByText('Một câu hát', { exact: false }).waitFor();
@@ -283,12 +301,12 @@ async function smoke(engine, url) {
     await swPage.goto(url, {waitUntil:'domcontentloaded'});
     await swPage.waitForFunction(() => !!navigator.serviceWorker.controller, null, { polling: 200 });
     assert.equal(swLoads, 1, 'first service worker install must not reload');
-    version = '3.4.1';
+    version = '3.4.2';
     await swPage.evaluate(async () => (await navigator.serviceWorker.getRegistration()).update());
     await swPage.locator('#updateBanner').waitFor();
     assert.equal(swLoads, 1, 'a pending update must not reload');
     await swPage.locator('#applyUpdateBtn').click();
-    await swPage.waitForFunction(() => !!document.querySelector('script[src*="3.4.1"]'));
+    await swPage.waitForFunction(() => !!document.querySelector('script[src*="3.4.2"]'));
     assert.equal(await swPage.locator('html').getAttribute('data-theme'), 'light');
     assert.equal(await swPage.evaluate(() => JSON.parse(localStorage.getItem('thotube_playlist')).length), 1);
     assert.equal(swLoads, 2, 'only explicit updates reload');

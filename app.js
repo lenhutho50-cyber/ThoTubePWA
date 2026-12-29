@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = '3.4.0';
+  const APP_VERSION = '3.4.1';
   const activatedBuild = !!document.querySelector('script[src="/session-guard.js"]');
   const VIDEO_ID = /^[A-Za-z0-9_-]{11}$/;
   const API_CACHE_MS = 120_000;
@@ -792,7 +792,51 @@
     });
   }
 
+  // Home has no upstream cursor. Extend it with bounded, deduplicated recommendations.
+  const moreTopics = ['du lịch và ẩm thực Việt Nam', 'hài Việt Nam mới nhất', 'âm nhạc Việt Nam mới nhất'];
+  const homeExtra = [];
+  let topicIndex = 0, loadingMore = false;
+  function canExtendHome() {
+    return feedView === 'home' && topicIndex < moreTopics.length && navigator.onLine !== false;
+  }
+
+  async function loadMoreCards() {
+    const signal = feedAbortCtrl?.signal;
+    if (!signal || signal.aborted || loadingMore || displayedView !== feedView ||
+        els.feedSection.hasAttribute('aria-busy') || state.inAppFullscreen) return;
+    if (renderedCount >= state.feedItems.length && canExtendHome()) {
+      loadingMore = true;
+      els.loadMoreBtn.disabled = true;
+      els.loadMoreBtn.textContent = 'Đang tải…';
+      try {
+        const raw = await apiGet('search', { q: moreTopics[topicIndex] }, signal);
+        if (signal.aborted) return;
+        const seen = new Set(state.feedItems.map(it => it.videoId));
+        const extra = allocateSmartFeed(raw.map(normalizeItem), 'home', readLocalWatchPrefs())
+          .filter(it => !seen.has(it.videoId) && !it.isLive);
+        topicIndex++;
+        homeExtra.push(...extra);
+        if (state.feedItems === FALLBACK_FEED) state.feedItems = [...state.feedItems];
+        state.feedItems.push(...extra);
+      } catch (_) {
+        if (!signal.aborted) showToast('Chưa tải được video mới. Bấm Tải thêm để thử lại.');
+        return;
+      } finally {
+        if (!signal.aborted) resetMoreButton();
+      }
+    }
+    state.visibleCount = Math.max(state.visibleCount, renderedCount + 12);
+    renderVideoFeed();
+  }
+
+  function resetMoreButton() {
+    loadingMore = false;
+    els.loadMoreBtn.disabled = false;
+    els.loadMoreBtn.textContent = 'Tải thêm video';
+  }
+
   function beginFeed(view) {
+    resetMoreButton();
     feedAbortCtrl?.abort();
     if (viewPositions.size >= 40 && !viewPositions.has(displayedView)) viewPositions.delete(viewPositions.keys().next().value);
     viewPositions.set(displayedView, {
@@ -810,6 +854,10 @@
   function finishFeed(signal, items, message = '', retry = false) {
     if ((signal && signal.aborted) || signal !== feedAbortCtrl?.signal) return;
     retryFeed = retry || navigator.onLine === false;
+    if (feedView === 'home' && homeExtra.length) {
+      const seen = new Set(items.map(it => it.videoId));
+      items = items.concat(homeExtra.filter(it => !seen.has(it.videoId)));
+    }
     state.feedItems = items;
     displayedView = feedView;
     els.feedStatus.textContent = message;
@@ -837,8 +885,8 @@
       if (preview || signal.aborted) return;
       const items = allocateSmartFeed(pool, category, readLocalWatchPrefs());
       if (!items.length) return;
-      preview = items;
       finishFeed(signal, items);
+      preview = state.feedItems;
     };
     if (cached && Date.now() - cached.time >= API_CACHE_MS) {
       previewFeed(cached.items.map(normalizeItem).filter(Boolean));
@@ -1450,7 +1498,7 @@
       renderedCount += 1;
     }
     els.videoGrid.append(fragment);
-    els.feedLoadMoreWrap.classList.toggle('hidden', renderedCount >= state.feedItems.length);
+    els.feedLoadMoreWrap.classList.toggle('hidden', renderedCount >= state.feedItems.length && !canExtendHome());
   }
 
   // ---- Video Player Lifecycle & Recovery ----
@@ -3495,10 +3543,18 @@
       };
     });
 
-    els.loadMoreBtn.onclick = () => {
-      state.visibleCount += 12;
-      renderVideoFeed();
-    };
+    els.loadMoreBtn.onclick = loadMoreCards;
+    let pendingScroll = false;
+    const main = els.mainContent;
+    main.addEventListener('scroll', () => {
+      if (pendingScroll || loadingMore || els.feedLoadMoreWrap.classList.contains('hidden')) return;
+      pendingScroll = true;
+      requestAnimationFrame(() => {
+        pendingScroll = false;
+        if (main.scrollTop > 0 && main.scrollHeight - main.scrollTop - main.clientHeight < 480 &&
+            els.feedLoadMoreWrap.getClientRects().length) loadMoreCards();
+      });
+    }, { passive: true });
 
     els.retryPlayerBtn.onclick = () => {
       if (state.currentVideo?.videoId) {
@@ -3534,7 +3590,7 @@
         return;
       }
       enterInAppFullscreen(true);
-      try { screen.orientation?.lock?.('landscape').catch(() => {}); } catch (_) {}
+      // CSS rotation is reversible even in a standalone PWA with portrait lock.
     };
 
     // VisualViewport sync for iPhone Safari dynamic toolbar & orientation changes

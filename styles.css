@@ -1225,7 +1225,7 @@ body.in-app-fullscreen .player-stage {
   body.force-landscape .player-stage {
     position: absolute;
     left: 50%;
-    top: calc(50% + (var(--top-safe) - var(--bot-safe)) / 2);
+    top: calc(50% + (var(--top-safe) + var(--fullscreen-toolbar) - var(--bot-safe)) / 2);
     width: calc(var(--vvh, 100dvh) - var(--top-safe) - var(--bot-safe) - var(--fullscreen-toolbar));
     height: calc(var(--vvw, 100vw) - var(--left-safe) - var(--right-safe));
     transform: translate(-50%, -50%) rotate(90deg);

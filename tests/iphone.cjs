@@ -10,7 +10,7 @@ let offline = false;
 const server = http.createServer(async (req, res) => {
   if (offline) return req.socket.destroy();
   let file = new URL(req.url, 'http://localhost').pathname;
-  if (file === '/session') return res.writeHead(204, { 'X-ThoTube-Version': '3.4.0' }).end();
+  if (file === '/session') return res.writeHead(204, { 'X-ThoTube-Version': '3.4.1' }).end();
   if (file === '/') file = '/index.html';
   if (!/^\/[.\w/-]+$/.test(file) || file.includes('..')) return res.writeHead(404).end();
   try {
@@ -76,7 +76,7 @@ async function run(engine) {
     assert.equal(await p.evaluate(() => window.reads), 1);
     await p.locator('#offListWrap').getByText('Phát', { exact: true }).click();
     await p.waitForFunction(() => document.getElementById('nativeVideoPlayer').readyState >= 1);
-    await p.evaluate(() => window.dispatchEvent(new CustomEvent('thotube:version', { detail: '3.4.1' })));
+    await p.evaluate(() => window.dispatchEvent(new CustomEvent('thotube:version', { detail: '3.4.2' })));
     await p.locator('#updateBanner').waitFor();
     await p.locator('#applyUpdateBtn').click();
     await p.locator('#watchSection[data-mode=native]').waitFor();

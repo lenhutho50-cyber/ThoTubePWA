@@ -44,7 +44,7 @@ Giữ tệp mã riêng và để bên ngoài repository. Chỉ chạy lệnh tr�
 
 Các bản phát hành cửa vào GitHub Pages chỉ đóng gói trang chuyển tiếp và Service Worker thay thế. Khi mở link cũ, người dùng tới tên miền Worker. Nếu đã thêm icon từ bản công khai, nên thêm lại từ tên miền Worker trước khi dùng mã. Danh sách phát và thiết lập đã lưu trên tên miền cũ thuộc vùng lưu trữ riêng của trình duyệt.
 
-## Kiểm tra bản 3.4.0
+## Kiểm tra bản 3.4.1
 
 Chạy từ thư mục gốc với Node.js 24, OpenSSL, Playwright, Chromium và WebKit. Nếu dùng Chromium cài sẵn, đặt biến CHROMIUM_PATH trỏ đến tệp thực thi.
 
