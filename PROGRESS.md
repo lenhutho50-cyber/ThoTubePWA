@@ -107,3 +107,9 @@ Cloudflare đã tự chạy lúc 22:30 ngày 29/12/2026 giờ Việt Nam trên 4
 - Trạng thái searchSource=rss-index đo số nhóm có kết quả mới trong lần quét. Không chứng minh nguồn tìm kiếm diện rộng hoạt động. Kho dự phòng có giới hạn. Không lưu truy vấn người dùng vào D1.
 - Chặn mục có cờ quảng cáo hoặc tiêu đề bán hàng ở các luồng đề xuất và tìm kiếm, không đưa lại khi danh sách ngắn. Không can thiệp quảng cáo trong YouTube IFrame.
 - Kiểm thử 11 bài, Chromium và WebKit, Wrangler dry-run. D1 mô phỏng cục bộ và dữ liệu thật trả 225 mục, 26 karaoke, 30 nhạc trẻ, 17 bolero. Truy vấn phim tài liệu không có trong kho dự phòng. Chưa thử iPhone thật.
+
+### 4.1.7 · Kiểm tra spam và popup
+
+- Bản công khai trước khi sửa lọt 5 mẫu quảng cáo và ẩn nhầm một tiêu đề hòa nhạc. Đã sửa nhận dạng nhãn, ký tự ẩn, một số cụm không dấu, khoảng trắng ở cờ tài trợ và cách xử lý nút mở liên kết ngoài. Giữ phiên bản 4.1.7.
+- Chạy node tests/ad-audit.cjs từ gốc dự án với Playwright. Thêm --live để kiểm tra link công khai bằng phiên trình duyệt mới. Bài thử mặc định dùng dữ liệu giả lập, không phát video. Tích hợp vào workflow kiểm tra hằng tuần.
+- Bản sửa qua 14 mẫu spam và 4 mẫu hợp lệ trên cả hai trình duyệt, giữ hai thao tác chủ động, chặn cú nhấp tự tạo. Không chặn quảng cáo của trình phát YouTube. Chưa kiểm thử iPhone thật.

@@ -19,7 +19,8 @@
   const STUDIO_PRESETS = {"Mặc định": [0, 0, 0, 0, 0, 0], "Bass": [5, 3, 0, 0, 0, 0], "Deep Bass": [8, 3, -2, 0, 0, 0], "Vocal": [-3, -2, 2, 4, 1, 0], "Pop": [2, 0, 1, 3, 2, 1], "Rock": [4, 2, -2, 2, 3, 2], "Acoustic": [2, 1, 0, 1, 3, 2], "Ballad": [0, -1, 2, 3, 1, 0], "EDM": [6, 2, -2, 0, 3, 3], "Cinema": [5, 1, 0, 2, 2, 0], "Night": [-5, -2, 1, 0, -2, -3], "Giảm lời": [3, 1, -7, -7, 2, 3], "Sáng": [-2, 0, 3, 4, 3, 1]};
   const EQ_LABELS = ['60 Hz', '230 Hz', '910 Hz', '3.6 kHz', '7 kHz', '14 kHz'];
   const SPAM_REGEX = /(^|[^\p{L}\p{N}])(xổ số|kqxs|soi cầu|lô đề|tài xỉu|nổ hũ|bắn cá|cá độ)(?![\p{L}\p{N}])/iu;
-  const COMMERCIAL_SPAM_REGEX = /(chốt đơn|xả kho|thanh lý toàn bộ|giá sỉ|livestream bán|bán hàng online|sale sập sàn|săn sale|tuyển sỉ|đặt hàng inbox|mua ngay kẻo lỡ|phát trực tiếp của\s+\S+)/iu;
+  const PROMO_LABEL = /^\[\s*(?:ad|ads|qc|sponsored|quang cao|tai tro)\s*\]/i;
+  const COMMERCIAL_SPAM_REGEX = /(chốt đơn|xả kho|thanh lý toàn bộ|giá sỉ|livestream bán|bán hàng online|sale sập sàn|săn sale|tuyển sỉ|đặt hàng inbox|mua ngay kẻo lỡ)/iu;
 
   const FALLBACK_FEED = [
     { videoId: '5qap5aO4i9A', title: 'Nhạc Thư Giãn Không Lời Piano & Acoustic', author: 'Chill Vibes VN', isLive: false, lengthSeconds: 3600, viewText: '' },
@@ -670,10 +671,11 @@
 
   function isCommercialSpam(item) {
     if (!item || !item.title) return true;
-    if (item.isAd === true || item.isSponsored === true || /^(ad|sponsored|promoted)$/i.test(item.type)) return true;
-    const label = String(item.title).normalize('NFKC').replace(/[\u200B-\u200D\uFEFF]/g, '').replace(/\s+/g, ' ').trim();
-    return SPAM_REGEX.test(label) || COMMERCIAL_SPAM_REGEX.test(label) ||
-      /^\[(?:ad|sponsored|qu\u1ea3ng c\u00e1o)\]/iu.test(label);
+    if (item.isAd === true || item.isSponsored === true || /^(ad|sponsored|promoted)$/i.test(String(item.type).trim())) return true;
+    const label = String(item.title).normalize('NFKC').replace(/\p{Cf}/gu, '').replace(/\s+/g, ' ').trim();
+    const folded = label.normalize('NFD').replace(/\p{M}/gu, '').replace(/[\u0110\u0111]/g,'d');
+    return SPAM_REGEX.test(label) || COMMERCIAL_SPAM_REGEX.test(label) || PROMO_LABEL.test(folded) ||
+      /\b(?:chot don ngay|livestream ban hang|dat hang inbox|mua ngay keo lo)\b/i.test(folded);
   }
 
   function titleFingerprint(title) {
@@ -1579,11 +1581,13 @@
       const ytUrl = `https://www.youtube.com/watch?v=${encodeURIComponent(item.videoId)}`;
       card.querySelector('.vc-like').onclick = (e) => {
         e.stopPropagation();
+        if (!e.isTrusted) return;
         window.open(ytUrl, '_blank', 'noopener,noreferrer');
         showToast('Mở trên YouTube để Thích video');
       };
       card.querySelector('.vc-comment').onclick = (e) => {
         e.stopPropagation();
+        if (!e.isTrusted) return;
         if (item.isLive) {
           playYouTubeVideo(item);
           return;
@@ -3690,7 +3694,24 @@
     els.donateModal.classList.remove('hidden');
   }
 
+  function guardExternalLink(event) {
+    const link = event.target.closest?.('a[target="_blank" i]');
+    if (!link) return;
+    if (event.isTrusted && link.protocol === 'https:' && !link.username && !link.password) {
+      if (['cmOpenYt','openYtFallbackLink','openLiveChatExternal','officialOffline'].includes(link.id) &&
+          ['www.youtube.com','m.youtube.com','support.google.com'].includes(link.host)) return;
+      if (link.id === 'approvedOpen') {
+        const checked = window.ThoTubeMedia?.validateMediaUrl($('approvedUrl')?.value);
+        if (checked?.ok && checked.url === link.href) return;
+      }
+    }
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }
+
   function wireEvents() {
+    document.addEventListener('click', guardExternalLink, true);
+    document.addEventListener('auxclick', guardExternalLink, true);
     document.addEventListener('visibilitychange', drainEnrichQueue);
     window.addEventListener('online', drainEnrichQueue);
     els.applyUpdateBtn.onclick = () => {
