@@ -87,3 +87,16 @@ Cloudflare đã tự chạy lúc 22:30 ngày 29/12/2026 giờ Việt Nam trên 4
 - Tách video và nút điều khiển sang bên phải, giữ khoảng trống cho vùng an toàn. Mở lại khi đang nằm ngang sẽ vào toàn màn hình ngay, giữ iframe hiện tại.
 - Chromium và WebKit đã qua bốn cấu hình ngang, gồm hai cấu hình 756 × 352 với vùng an toàn khác nhau, 667 × 320 và 874 × 402. Kiểm tra kích thước, vị trí, xoay về dọc và số lần tải video. Đã xem ảnh WebKit với dữ liệu thật. Chưa kiểm tra iPhone thật.
 - 8 kiểm thử tự động và Worker dry-run thành công. WebKit Windows từ chối tệp mẫu, kiểm tra được giao diện báo lỗi. Luồng tệp cục bộ chạy trên Chromium.
+
+### 4.1.6 · Điều khiển tệp khi phát nền
+
+- Tái hiện trên 4.1.5 bằng Media Session mô phỏng. Khi seekbackward bị từ chối, các nút tiếp theo không được đăng ký hoặc xóa. Tách xử lý từng lệnh, chặn lệnh cũ sau đổi tệp, xóa vị trí cũ và đồng bộ khi tua.
+- Hoãn khởi tạo Web Audio cho đến khi cần EQ hoặc giảm giọng. Sau khi gắn vào phần tử phát, bộ xử lý được dùng lại. Khi gián đoạn, thử phục hồi và tạm dừng lưu vị trí nếu sau 2 giây bộ xử lý vẫn chưa chạy. Bộ hẹn giờ có thể trễ khi hệ điều hành đóng băng trang.
+- 8 kiểm thử tự động, Chromium, WebKit và Wrangler dry-run đạt. Chromium thử tệp WAV im lặng và giả lập gián đoạn. WebKit Windows thử lệnh và trạng thái lỗi tệp vì không giải mã được mẫu. Không thay đổi YouTube IFrame.
+- Cần thử trên iPhone iOS 26 bằng tệp của người dùng trong Safari và PWA. Chuyển ứng dụng, khóa 60 giây, dùng nút tai nghe, thử ngắt/kết nối ở âm lượng thấp, xác nhận đường ra âm thanh, mở khóa kiểm tra vị trí và lặp lại với EQ. Chưa xác minh thiết bị thật.
+
+### 4.1.6 · Dự phòng API
+
+- Tách lỗi từng truy vấn tìm kiếm. Ưu tiên đường trực tiếp cho mục Live. Khi bộ lọc Live của nguồn lỗi, Worker chỉ dùng kết quả có cờ đang phát. Không lấy video cũ trong D1 thay cho Live.
+- Tra chi tiết bằng ID chính xác rồi dùng YouTube oEmbed khi cần. Giữ chẩn đoán nguồn chính và công bố nguồn được dùng trong lần quét mới. Trình duyệt thử Worker trước trong 30 giây khi đường trực tiếp lỗi.
+- 10 bài kiểm thử đạt, gồm lỗi 403, 502, ID không khớp, lọc Live. Chromium và WebKit qua luồng trang chủ, tìm kiếm, thu nhỏ, xoay, ngoại tuyến và cập nhật. Chưa thử iPhone thật.
