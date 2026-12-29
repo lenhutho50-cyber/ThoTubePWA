@@ -23,8 +23,8 @@ const server = createServer(async (req, res) => {
   try {
     let body = await readFile(join(root, rel));
     // Emulate the next complete release on the same URL for the SW upgrade test.
-    if (version !== '4.1.5' && ['sw.js', 'app.js', 'media-tools.js', 'index.html'].includes(rel)) {
-      body = body.toString('utf8').replaceAll('4.1.5', version);
+    if (version !== '4.1.6' && ['sw.js', 'app.js', 'media-tools.js', 'index.html'].includes(rel)) {
+      body = body.toString('utf8').replaceAll('4.1.6', version);
     }
     res.writeHead(200, { 'Content-Type': mime[extname(rel)], 'Cache-Control': 'no-store', Connection: 'close' }).end(body);
   } catch (_) { res.writeHead(404).end(); }
@@ -77,7 +77,7 @@ function youtubeFixture() {
 const fixture = '(' + youtubeFixture.toString() + ')()';
 
 async function smoke(engine, url) {
-  version = '4.1.5';
+  version = '4.1.6';
   const browser = await engine.launch(engine === chromium && process.env.CHROMIUM_PATH
     ? { executablePath: process.env.CHROMIUM_PATH } : {});
   try {
@@ -303,14 +303,50 @@ async function smoke(engine, url) {
     await page.evaluate(() => document.fonts.ready);
     assert.ok(await page.evaluate(() => [...document.fonts].some(f => f.family === 'Oswald' && f.status === 'loaded')));
 
-    const wave = Buffer.alloc(16044);
-    wave.write('RIFF', 0); wave.writeUInt32LE(16036, 4);
+    const wave = Buffer.alloc(480044);
+    wave.write('RIFF', 0); wave.writeUInt32LE(480036, 4);
     wave.write('WAVEfmt ', 8); wave.writeUInt32LE(16, 16); wave.writeUInt16LE(1, 20);
     wave.writeUInt16LE(1, 22); wave.writeUInt32LE(8000, 24); wave.writeUInt32LE(16000, 28);
-    wave.writeUInt16LE(2, 32); wave.writeUInt16LE(16, 34); wave.write('data', 36); wave.writeUInt32LE(16000, 40);
-    await page.locator('#localAudioInput').setInputFiles({ name:'local.wav', mimeType:'audio/wav', buffer:wave });
+    wave.writeUInt16LE(2, 32); wave.writeUInt16LE(16, 34); wave.write('data', 36); wave.writeUInt32LE(480000, 40);
+    await page.evaluate(() => {
+      const handlers = new Map();
+      window.remote = { handlers, positions: [], graphs: 0,
+        setActionHandler(action, callback) {
+          if (action === 'seekbackward') throw new DOMException('Unsupported', 'NotSupportedError');
+          if (callback) handlers.set(action, callback);
+          else handlers.delete(action);
+        },
+        setPositionState(value) { this.positions.push(value); }
+      };
+      Object.defineProperty(navigator, 'mediaSession', { value: window.remote, configurable: true });
+      const proto = (window.AudioContext || window.webkitAudioContext)?.prototype;
+      if (proto) {
+        const original = proto.createMediaElementSource;
+        proto.createMediaElementSource = function (...args) {
+          window.remote.graphs++;
+          window.remote.ctx = this;
+          return original.apply(this, args);
+        };
+      }
+    });
+    await page.locator('#localAudioInput').setInputFiles(['local.wav', 'second.wav'].map(name =>
+      ({ name, mimeType:'audio/wav', buffer:wave })));
     await page.locator('#watchSection[data-mode=native]').waitFor();
     const media = page.locator('#nativeVideoPlayer');
+    assert.ok(await page.evaluate(() => remote.handlers.has('nexttrack') && remote.handlers.has('seekto')),
+      'An unsupported seek action must not disable headset track controls');
+    assert.equal(await page.evaluate(() => remote.graphs), 0, 'plain playback skips Web Audio');
+    await page.evaluate(() => {
+      window.staleNext = remote.handlers.get('nexttrack');
+      remote.handlers.get('pause')();
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    assert.ok(await media.evaluate(el => el.paused), 'returning must respect pause');
+    await page.evaluate(() => remote.handlers.get('nexttrack')());
+    await page.waitForFunction(() => document.querySelector('#watchTitle').textContent.includes('second'));
+    await page.evaluate(() => remote.handlers.get('previoustrack')());
+    await page.waitForFunction(() => document.querySelector('#watchTitle').textContent.includes('local'));
+
     await page.waitForFunction(() => {
       const video = document.querySelector('#nativeVideoPlayer');
       return video.readyState >= 1 || video.error;
@@ -337,6 +373,34 @@ async function smoke(engine, url) {
       assert.equal(await page.getByRole('slider', { name: '60 Hz', exact: true }).inputValue(), '0');
       await page.getByRole('button', { name: 'Tùy chỉnh', exact: true }).click();
       assert.equal(await page.getByRole('slider', { name: '60 Hz', exact: true }).inputValue(), '8');
+      if (engine === chromium) {
+        await page.evaluate(async () => {
+          if (remote.graphs !== 1) throw new Error('EQ graph not reused');
+          await remote.handlers.get('play')();
+          remote.handlers.get('seekto')({seekTime:5});
+          const ctx = remote.ctx;
+          Object.defineProperty(ctx, 'state', { configurable:true, value:'interrupted' });
+          ctx.resume = async () => { remote.resumes = (remote.resumes || 0) + 1; };
+          ctx.dispatchEvent(new Event('statechange'));
+          ctx.dispatchEvent(new Event('statechange'));
+        });
+        await page.waitForFunction(() => document.querySelector('#nativeVideoPlayer').paused && remote.playbackState === 'paused', null, {timeout: 4500});
+        assert.equal(await page.evaluate(() => remote.resumes), 1);
+        await page.evaluate(() => {
+          document.dispatchEvent(new Event('visibilitychange'));
+          window.dispatchEvent(new PageTransitionEvent('pageshow', {persisted:true}));
+        });
+        assert.equal(await page.evaluate(() => remote.resumes), 1, 'no automatic restart when paused');
+        assert.ok(await media.evaluate(el => el.paused && el.currentTime >= 5));
+        await page.evaluate(async () => {
+          delete remote.ctx.state;
+          delete remote.ctx.resume;
+          await remote.handlers.get('play')();
+        });
+        await page.waitForFunction(() => remote.playbackState === 'playing');
+        await page.evaluate(() => remote.handlers.get('stop')());
+        assert.ok(await media.evaluate(el => el.paused));
+      }
       if (process.env.THOTUBE_SCREENSHOTS) await page.screenshot({path:`../local-studio-${engine.name()}.png`});
     } else {
       await page.getByText('Trình duyệt này chưa hỗ trợ xử lý âm thanh.').waitFor();
@@ -345,6 +409,11 @@ async function smoke(engine, url) {
     assert.equal(await page.locator('#ytPlayerMount').isHidden(), true);
     await page.locator('#closeWatchBtn').click();
 
+    assert.equal(await page.evaluate(() => remote.handlers.size), 0);
+    assert.equal(await page.evaluate(() => remote.playbackState), 'none');
+    assert.equal(await page.evaluate(() => remote.positions.at(-1)), undefined);
+    await page.evaluate(() => window.staleNext());
+    assert.ok(await page.locator('#watchSection').isHidden(), 'old track callback ignored after close');
     assert.deepEqual(errors, []);
     assert.deepEqual(violations, []);
     console.log(engine.name() + ': feed, cache, cancellation, playlist, donation, theme, live chat, local media, player, mini and fullscreen passed');
@@ -376,12 +445,12 @@ async function smoke(engine, url) {
     await swPage.goto(url, {waitUntil:'domcontentloaded'});
     await swPage.waitForFunction(() => !!navigator.serviceWorker.controller, null, { polling: 200 });
     assert.equal(swLoads, 1, 'first service worker install must not reload');
-    version = '4.1.6';
+    version = '4.1.7';
     await swPage.evaluate(async () => (await navigator.serviceWorker.getRegistration()).update());
     await swPage.locator('#updateBanner').waitFor();
     assert.equal(swLoads, 1, 'a pending update must not reload');
     await swPage.locator('#applyUpdateBtn').click();
-    await swPage.waitForFunction(() => !!document.querySelector('script[src*="4.1.6"]'));
+    await swPage.waitForFunction(() => !!document.querySelector('script[src*="4.1.7"]'));
     assert.equal(await swPage.locator('html').getAttribute('data-theme'), 'light');
     assert.equal(await swPage.evaluate(() => JSON.parse(localStorage.getItem('thotube_playlist')).length), 1);
     assert.equal(swLoads, 2, 'only explicit updates reload');

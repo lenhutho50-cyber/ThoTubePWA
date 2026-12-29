@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = '4.1.5';
+  const APP_VERSION = '4.1.6';
   const activatedBuild = !!document.querySelector('script[src="/session-guard.js"]');
   const VIDEO_ID = /^[A-Za-z0-9_-]{11}$/;
   const API_CACHE_MS = 120_000;
@@ -1895,6 +1895,7 @@
   }
 
   function stopNativeVideo() {
+    cancelAudioRecovery();
     saveLocalPosition();
     state.localFileKey = '';
     state.activeNativeBlob = null;
@@ -2009,25 +2010,57 @@
     els.nativeVideoPlayer.src = url;
     if (resumeSec > 0) {
       els.nativeVideoPlayer.addEventListener('loadedmetadata', () => {
-        if (state.playerMode === 'native' && Number.isFinite(els.nativeVideoPlayer.duration) && resumeSec < els.nativeVideoPlayer.duration - 3) {
+        if (state.activeBlobUrl === url && state.playerMode === 'native' && Number.isFinite(els.nativeVideoPlayer.duration) && resumeSec < els.nativeVideoPlayer.duration - 3) {
           try { els.nativeVideoPlayer.currentTime = resumeSec; } catch (_) {}
         }
       }, { once: true });
     }
     applyNativeRate();
-    setupWebAudioForNativePlayer();
+    // Keep the native media path until an effect actually needs a graph.
+    if (audioGraph.wiredEl || state.vocalSuppress || (state.eqEnabled && state.eqBands.some(Boolean))) {
+      setupWebAudioForNativePlayer();
+    }
     playNative();
     updateMediaSession(state.currentVideo.title, author || 'Tho Tube Audio');
   }
 
-  function playNative() {
-    if (audioGraph.ctx && audioGraph.ctx.state !== 'running') {
-      audioGraph.ctx.resume().catch(() => {
-        if (state.playerMode === 'native') showToast('Bấm Phát để khôi phục âm thanh của tệp');
-      });
+  let recoveryTimer = 0;
+  function cancelAudioRecovery() {
+    clearTimeout(recoveryTimer);
+    recoveryTimer = 0;
+  }
+
+  function recoverAudio() {
+    const ctx = audioGraph.ctx;
+    const el = els.nativeVideoPlayer;
+    const url = state.activeBlobUrl;
+    if (!ctx || ctx.state === 'running' || el.paused || !url || state.playerMode !== 'native') {
+      cancelAudioRecovery();
+      return;
     }
-    return els.nativeVideoPlayer.play().catch(() => {
-      if (state.playerMode === 'native') syncMiniPlayback(false);
+    if (recoveryTimer) return;
+    // A pending resume can outlive an interruption. Never restart a paused element.
+    recoveryTimer = setTimeout(() => {
+      recoveryTimer = 0;
+      if (state.activeBlobUrl !== url || el.paused || ctx.state === 'running') return;
+      el.pause();
+      saveLocalPosition();
+      updateMediaPositionState();
+      if (!document.hidden) showToast('Bấm Phát để khôi phục âm thanh của tệp');
+    }, 2000);
+    ctx.resume().catch(() => {});
+  }
+
+  function playNative() {
+    const url = state.activeBlobUrl;
+    if (!url || state.playerMode !== 'native') return;
+    const playback = els.nativeVideoPlayer.play();
+    recoverAudio();
+    return playback.catch(() => {
+      if (state.activeBlobUrl === url && els.nativeVideoPlayer.paused) {
+        syncMiniPlayback(false);
+        updateMediaPositionState();
+      }
     });
   }
 
@@ -2092,7 +2125,7 @@
   function setupWebAudioForNativePlayer() {
     const el = els.nativeVideoPlayer;
     if (audioGraph.wiredEl === el && audioGraph.ctx) {
-      audioGraph.ctx.resume?.().catch(() => {});
+      recoverAudio();
       applyDspToGraph();
       return;
     }
@@ -2103,9 +2136,7 @@
       if (!audioGraph.stateBound) {
         audioGraph.stateBound = true;
         ctx.addEventListener?.('statechange', () => {
-          if (state.playerMode === 'native' && !els.nativeVideoPlayer.paused && (ctx.state === 'suspended' || ctx.state === 'interrupted')) {
-            ctx.resume().catch(() => {});
-          }
+          recoverAudio();
           const status = $('studioStatus');
           if (status && state.playerMode === 'native') {
             status.textContent = ctx.state === 'running' ? '' : 'Bộ xử lý âm thanh đang tạm dừng — bấm Phát để tiếp tục.';
@@ -2178,6 +2209,7 @@
       audioGraph.dryGain = dryGain;
       audioGraph.wetGain = wetGain;
       audioGraph.wiredEl = el;
+      recoverAudio();
       applyDspToGraph();
     } catch (_) {}
   }
@@ -2209,8 +2241,8 @@
   function updateMediaPositionState() {
     if (!('mediaSession' in navigator) || state.playerMode !== 'native') return;
     const el = els.nativeVideoPlayer;
+    try { navigator.mediaSession.playbackState = el.paused || el.ended ? 'paused' : 'playing'; } catch (_) {}
     try {
-      navigator.mediaSession.playbackState = el.paused ? 'paused' : 'playing';
       if (Number.isFinite(el.duration) && el.duration > 0) {
         navigator.mediaSession.setPositionState({
           duration: el.duration,
@@ -2230,31 +2262,45 @@
         album: 'Tho Tube PWA',
         artwork: [{ src: './icons/icon-512.png?v=2', sizes: '512x512', type: 'image/png' }]
       });
-      navigator.mediaSession.setActionHandler('play', playNative);
-      navigator.mediaSession.setActionHandler('pause', () => els.nativeVideoPlayer.pause());
-      navigator.mediaSession.setActionHandler('seekbackward', (d) => seekNativeBy(-(d?.seekOffset || 10)));
-      navigator.mediaSession.setActionHandler('seekforward', (d) => seekNativeBy(d?.seekOffset || 10));
-      navigator.mediaSession.setActionHandler('seekto', (d) => {
-        if (state.playerMode === 'native' && Number.isFinite(d?.seekTime)) {
-          els.nativeVideoPlayer.currentTime = Math.max(0, d.seekTime);
+    } catch (_) {}
+    const url = state.activeBlobUrl;
+    const el = els.nativeVideoPlayer;
+    const actions = {
+      play: playNative,
+      pause: () => el.pause(),
+      stop: () => { el.pause(); saveLocalPosition(); },
+      seekbackward: d => seekNativeBy(-(d?.seekOffset || 10)),
+      seekforward: d => seekNativeBy(d?.seekOffset || 10),
+      seekto: d => {
+        if (Number.isFinite(d?.seekTime) && Number.isFinite(el.duration)) {
+          el.currentTime = Math.min(el.duration, Math.max(0, d.seekTime));
           updateMediaPositionState();
         }
-      });
-      navigator.mediaSession.setActionHandler('previoustrack', state.localQueue.length > 1 ? () => playLocalQueueStep(-1) : null);
-      navigator.mediaSession.setActionHandler('nexttrack', state.localQueue.length > 1 ? () => playLocalQueueStep(1) : null);
-      updateMediaPositionState();
-    } catch (_) {}
+      },
+      previoustrack: state.localQueue.length > 1 ? () => playLocalQueueStep(-1) : null,
+      nexttrack: state.localQueue.length > 1 ? () => playLocalQueueStep(1) : null
+    };
+    // WebKit can support only a subset. Never let one rejected action block the rest.
+    for (const [action, handler] of Object.entries(actions)) {
+      try {
+        navigator.mediaSession.setActionHandler(action, handler && (details => {
+          if (state.playerMode === 'native' && url && state.activeBlobUrl === url) return handler(details);
+        }));
+      } catch (_) {}
+    }
+    try { navigator.mediaSession.setPositionState(); } catch (_) {}
+    updateMediaPositionState();
   }
 
   function clearMediaSession() {
-    if (!navigator.mediaSession) return;
-    try {
-      navigator.mediaSession.metadata = null;
-      navigator.mediaSession.playbackState = 'none';
-      for (const act of ['play', 'pause', 'seekbackward', 'seekforward', 'seekto', 'previoustrack', 'nexttrack']) {
-        navigator.mediaSession.setActionHandler(act, null);
-      }
-    } catch (_) {}
+    const session = navigator.mediaSession;
+    if (!session) return;
+    try { session.metadata = null; } catch (_) {}
+    try { session.playbackState = 'none'; } catch (_) {}
+    try { session.setPositionState(); } catch (_) {}
+    for (const act of ['play', 'pause', 'stop', 'seekbackward', 'seekforward', 'seekto', 'previoustrack', 'nexttrack']) {
+      try { session.setActionHandler(act, null); } catch (_) {}
+    }
   }
 
   function playLocalQueueStep(step, fromAutoEnd = false) {
@@ -2616,7 +2662,6 @@
       const choose = $('studioFile');
       if (choose) choose.onclick = () => els.localAudioInput.click();
       if (!supported || !local) return;
-      setupWebAudioForNativePlayer();
       const sliders = [...els.subModalBody.querySelectorAll('.studio-range')];
       const buttons = [...els.subModalBody.querySelectorAll('[data-preset]')];
       const names = [...Object.keys(STUDIO_PRESETS), 'Tùy chỉnh'];
@@ -2637,7 +2682,9 @@
         });
         buttons.forEach((button,i) => button.setAttribute('aria-pressed', String(names[i] === state.eqPreset)));
         $('studioEnabled').checked = state.eqEnabled;
-        $('studioStatus').textContent = audioGraph.ctx ? '' : 'Không thể mở bộ xử lý âm thanh trên trình duyệt này.';
+        const needsGraph = state.vocalSuppress || (state.eqEnabled && state.eqBands.some(Boolean));
+        if (needsGraph && !audioGraph.ctx) setupWebAudioForNativePlayer();
+        $('studioStatus').textContent = !needsGraph || audioGraph.ctx ? '' : 'Không thể mở bộ xử lý âm thanh trên trình duyệt này.';
         applyDspToGraph();
       }
       function select(name) {
@@ -3505,6 +3552,7 @@
         break;
 
       case 'vocal':
+        if (state.playerMode === 'native' && !audioGraph.ctx) setupWebAudioForNativePlayer();
         if (state.playerMode !== 'native' || !audioGraph.ctx) {
           state.vocalSuppress = false;
           syncToolHighlights();
@@ -3933,6 +3981,8 @@
         if (state.playerMode !== 'native') return;
         setBuffering(false);
         const playing = event === 'playing';
+        if (playing) recoverAudio();
+        else if (els.nativeVideoPlayer.paused) cancelAudioRecovery();
         els.playLocalBtn.textContent = playing ? '⏸ Tạm dừng' : '▶ Phát tệp';
         syncMiniPlayback(playing);
         updateMediaPositionState();
@@ -3953,6 +4003,7 @@
         updateMediaPositionState();
       }
     });
+    els.nativeVideoPlayer.addEventListener('seeked', updateMediaPositionState);
     els.nativeVideoPlayer.addEventListener('ratechange', updateMediaPositionState);
     els.nativeVideoPlayer.addEventListener('error', () => {
       if (state.playerMode === 'native' && state.activeBlobUrl) showPlayerError('Không thể phát tệp này. Hãy dùng MP3, M4A, AAC, WAV hoặc MP4 trên iPhone.', null);
@@ -4110,13 +4161,19 @@
       }
       syncSleepTimer();
       if (state.playerMode === 'native') {
-        if (audioGraph.ctx && audioGraph.ctx.state !== 'running' && !els.nativeVideoPlayer.paused) {
-          audioGraph.ctx.resume().catch(() => {});
-        }
+        cancelAudioRecovery();
+        recoverAudio();
         updateMediaPositionState();
       } else if (state.playerMode === 'yt' && ytPlayerReady && state.ytPlayer.getPlayerState?.() === 1) {
         startResumeTracker();
       }
+    });
+    window.addEventListener('pageshow', event => {
+      if (!event.persisted || state.playerMode !== 'native') return;
+      syncSleepTimer();
+      cancelAudioRecovery();
+      recoverAudio();
+      updateMediaPositionState();
     });
     window.addEventListener('pagehide', () => {
       saveCurrentPosition();
