@@ -10,7 +10,7 @@ let offline = false;
 const server = http.createServer(async (req, res) => {
   if (offline) return req.socket.destroy();
   let file = new URL(req.url, 'http://localhost').pathname;
-  if (file === '/session') return res.writeHead(204, { 'X-ThoTube-Version': '4.1.7' }).end();
+  if (file === '/session') return res.writeHead(204, { 'X-ThoTube-Version': '4.2.0' }).end();
   if (file === '/') file = '/index.html';
   if (!/^\/[.\w/-]+$/.test(file) || file.includes('..')) return res.writeHead(404).end();
   try {
@@ -19,6 +19,85 @@ const server = http.createServer(async (req, res) => {
       'Cache-Control': 'private, no-store', Connection: 'close' }).end(body);
   } catch { res.writeHead(404).end(); }
 });
+async function practice(p) {
+  const capture = async name => {
+    if (process.env.THOTUBE_QA_SCREENSHOTS)
+      await p.screenshot({path:path.join(process.env.THOTUBE_QA_SCREENSHOTS, name + '.png'), scale:'css'});
+  };
+  await p.setViewportSize(devices['iPhone 17'].viewport);
+  const wav=Buffer.alloc(960044);
+  wav.write('RIFF'); wav.writeUInt32LE(wav.length-8,4); wav.write('WAVEfmt ',8);
+  wav.writeUInt32LE(16,16); wav.writeUInt16LE(1,20); wav.writeUInt16LE(1,22);
+  wav.writeUInt32LE(8000,24); wav.writeUInt32LE(16000,28); wav.writeUInt16LE(2,32);
+  wav.writeUInt16LE(16,34); wav.write('data',36); wav.writeUInt32LE(wav.length-44,40);
+  const media = p.locator('#nativeVideoPlayer');
+  await p.locator('#libraryShortcut').click();
+  await p.locator('#offPickFilesBtn').waitFor();
+  await p.locator('#localAudioInput').setInputFiles(['Đường về nhà','Khúc hát mùa hè','Ngày mới'].map(t=>({name:t+'.wav',mimeType:'audio/wav',buffer:wav})));
+  await p.locator('#audioDeck').waitFor();
+  await p.waitForFunction(()=>!document.querySelector('video').paused);
+  assert.ok(await p.locator('#watchOfficial').isHidden());
+  await capture('audio');
+  await p.setViewportSize({width:320,height:568});
+  const box=await p.locator('#deckNext').boundingBox();
+  assert.ok(box && box.x+box.width<=320);
+  assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=320));
+  await p.setViewportSize(devices['iPhone 17'].viewport);
+  await p.locator('#deckPlay').click();
+  assert.ok(await media.evaluate(e=>e.paused));
+  await media.evaluate(e=>e.currentTime=4);
+  await p.locator('#practiceLoop').click();
+  await media.evaluate(e=>e.currentTime=7);
+  await p.locator('#practiceLoop').click();
+  await p.locator('#deckPlay').click();
+  await media.evaluate(e=>e.currentTime=7.1);
+  await p.waitForFunction(()=>document.querySelector('video').currentTime < 6);
+  assert.ok(await media.evaluate(e=>e.currentTime>=4));
+  await capture('loop');
+  await p.locator('[data-tool=pitch]').click();
+  await p.locator('#pitchUp').click();
+  assert.ok(await media.evaluate(e=>e.playbackRate>1.05));
+  await p.locator('#closeSubModalBtn').click();
+  await p.locator('[data-tool=speed]').click();
+  await p.locator('[data-sp="0.9"]').click();
+  assert.ok(await media.evaluate(e=>Math.abs(e.playbackRate-0.9)<0.01));
+  await p.locator('#closeSubModalBtn').click();
+  await p.locator('#localListBtn').click();
+  await p.locator('#offListWrap .queue-next').first().waitFor();
+  if (process.env.THOTUBE_QA_SCREENSHOTS) await p.waitForTimeout(2500);
+  await capture('library');
+  await p.locator('#offSearchInput').fill('ngay moi');
+  await p.waitForFunction(()=>document.querySelectorAll('#offListWrap .dc-job-title').length===1);
+  await p.locator('.queue-next').click();
+  await p.locator('#closeSubModalBtn').click();
+  assert.match(await p.locator('#localNextTitle').innerText(),/Ngày mới/);
+  await p.locator('#deckNext').click();
+  await p.waitForFunction(()=>document.querySelector('#deckTitle').textContent==='Ngày mới');
+  assert.ok(await p.locator('#loopNote').isHidden());
+  await p.locator('#localListBtn').click();
+  await p.locator('[data-off-filter=queue]').click();
+  await p.waitForFunction(()=>document.querySelectorAll('#offListWrap .dc-job-title').length===3);
+  assert.deepEqual(await p.locator('#offListWrap .dc-job-title').allTextContents(),['Đường về nhà','▶ Ngày mới','Khúc hát mùa hè']);
+  await p.locator('#offListWrap .active').getByText('Lưu offline',{exact:true}).click();
+  await p.waitForFunction(async()=> (await window.ThoTubeMedia.offlineStore.list()).some(f=>f.title==='Ngày mới'));
+  await p.locator('#closeSubModalBtn').click();
+  await p.locator('#minimizeWatchBtn').click();
+  await media.evaluate(e=>e.currentTime=e.duration);
+  await p.waitForFunction(()=>document.querySelector('#miniPlayerTitle').textContent==='Khúc hát mùa hè');
+  assert.ok(await p.locator('#miniPlayerBar').isVisible());
+  await p.locator('#miniPlayerInfo').click();
+  await p.setViewportSize(devices['iPhone 17 landscape'].viewport);
+  await p.locator('#exitFullscreenBtn').waitFor();
+  if (process.env.THOTUBE_QA_SCREENSHOTS) await p.waitForTimeout(2500);
+  await capture('local-landscape');
+  await p.setViewportSize(devices['iPhone 17'].viewport);
+  await p.locator('#exitFullscreenBtn').waitFor({state:'hidden'});
+  await p.locator('#closeWatchBtn').click();
+  await p.reload({waitUntil:'domcontentloaded'});
+  await p.locator('#libraryShortcut').click();
+  await p.locator('#offListWrap .dc-job-title').filter({hasText:'Ngày mới'}).waitFor();
+  console.log('Local practice, A-B loop, queue, accents, rate, saved library and rotation passed');
+}
 async function run(engine) {
   const browser = await engine.launch(engine === chromium && process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {});
   try {
@@ -76,7 +155,7 @@ async function run(engine) {
     assert.equal(await p.evaluate(() => window.reads), 1);
     await p.locator('#offListWrap').getByText('Phát', { exact: true }).click();
     await p.waitForFunction(() => document.getElementById('nativeVideoPlayer').readyState >= 1);
-    await p.evaluate(() => window.dispatchEvent(new CustomEvent('thotube:version', { detail: '4.1.8' })));
+    await p.evaluate(() => window.dispatchEvent(new CustomEvent('thotube:version', { detail: '4.2.1' })));
     await p.locator('#updateBanner').waitFor();
     await p.locator('#applyUpdateBtn').click();
     await p.locator('#watchSection[data-mode=native]').waitFor();
@@ -88,6 +167,7 @@ async function run(engine) {
     offline = false;
     await p.locator('a[href="/"]').click();
     await p.locator('#brandHomeBtn').waitFor();
+    if (engine === chromium) await practice(p);
     assert.deepEqual(errors, []);
     console.log(engine.name(), 'offline player and reconnect passed');
   } finally { offline = false; await browser.close(); }

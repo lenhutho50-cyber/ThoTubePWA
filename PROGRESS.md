@@ -113,3 +113,10 @@ Cloudflare đã tự chạy lúc 22:30 ngày 29/12/2026 giờ Việt Nam trên 4
 - Bản công khai trước khi sửa lọt 5 mẫu quảng cáo và ẩn nhầm một tiêu đề hòa nhạc. Đã sửa nhận dạng nhãn, ký tự ẩn, một số cụm không dấu, khoảng trắng ở cờ tài trợ và cách xử lý nút mở liên kết ngoài. Giữ phiên bản 4.1.7.
 - Chạy node tests/ad-audit.cjs từ gốc dự án với Playwright. Thêm --live để kiểm tra link công khai bằng phiên trình duyệt mới. Bài thử mặc định dùng dữ liệu giả lập, không phát video. Tích hợp vào workflow kiểm tra hằng tuần.
 - Bản sửa qua 14 mẫu spam và 4 mẫu hợp lệ trên cả hai trình duyệt, giữ hai thao tác chủ động, chặn cú nhấp tự tạo. Không chặn quảng cáo của trình phát YouTube. Chưa kiểm thử iPhone thật.
+
+## ThoTube Premium 4.2.0
+
+- Nhạc của tôi mở tệp cá nhân, tìm không dấu, xếp Hát tiếp, lưu ngoại tuyến và luyện đoạn A–B. Tách hàng chờ cá nhân khỏi YouTube.
+- Hiển thị nguồn phát, thêm lối mở YouTube chính thức. Không chèn quảng cáo vào tệp cá nhân. Quảng cáo trong iframe do YouTube quản lý.
+- Kiểm thử trước phát hành đạt 11/11 bài Node, kiểm tra truy cập công khai, lọc spam, hồi quy Chromium và WebKit, cập nhật SW. Chromium chạy WAV im lặng, đổi bài thu nhỏ, lặp đoạn, đổi tốc độ và tông, lưu rồi mở lại, bố cục 320 px và xoay ngang.
+- WebKit Windows từ chối mẫu đa phương tiện trong bài hồi quy. Đã kiểm tra thông báo lỗi. Cần thử trên iPhone iOS 26 thật với loa Bluetooth và khóa màn hình. Đổi tông làm thay đổi tốc độ, chọn tốc độ đặt lại tông. Giảm giọng phụ thuộc bản phối stereo.
