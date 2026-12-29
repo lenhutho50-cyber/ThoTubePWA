@@ -71,3 +71,7 @@ Phiên bản mới hiển thị gợi ý sẵn có ngay và chỉ tải YouTube 
 - Tái hiện lỗi tùy chọn chuyển hướng bị từ chối trong Worker chạy bằng Wrangler. Dùng manual và loại mọi phản hồi ngoài 2xx trước khi đọc JSON hoặc RSS. Thử lại trên môi trường Worker cục bộ có D1 riêng, kiểm tra thành công Trang chủ, ba truy vấn tìm kiếm, chi tiết video và năm kênh RSS.
 - Tách lịch sử tự chạy với dữ liệu khởi tạo, lưu tối đa 48 mốc. Giữ độc lập dữ liệu của nhóm nguồn lỗi và ngày hết hạn. Khi đường trực tiếp trả rỗng vẫn thử kho dự phòng.
 - Kiểm thử tự động gồm trễ lịch, mất nguồn một phần, chuyển nguồn, phục hồi sau 30 giây và hết hạn dữ liệu. Không tạo lại kho và không thay đổi quyền truy cập.
+
+### 4.1.3 · Thông tin video
+
+Cloudflare đã tự chạy lúc 22:30 ngày 29/12/2026 giờ Việt Nam trên 4.1.2, cập nhật 150 video. Nguồn chi tiết báo HTTP 403 dù các nhóm tìm kiếm và năm kênh RSS cập nhật thành công. Bổ sung thử nguồn trực tiếp khi Worker chỉ trả thông tin lưu sẵn. Bảo lưu thêm lượt xem, ảnh kênh và tên định danh khi có dữ liệu. Trang trạng thái tiếp tục báo riêng lỗi của nguồn chi tiết trên Worker.

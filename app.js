@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = '4.1.2';
+  const APP_VERSION = '4.1.3';
   const activatedBuild = !!document.querySelector('script[src="/session-guard.js"]');
   const VIDEO_ID = /^[A-Za-z0-9_-]{11}$/;
   const API_CACHE_MS = 120_000;
@@ -423,7 +423,7 @@
       const res = await fetch(url, { signal: controller.signal, credentials: 'same-origin' });
       if (!res.ok || Number(res.headers.get('content-length')) > 2_000_000) throw new Error('Invalid response: ' + res.status);
       const data = await res.json();
-      if (Array.isArray(data) && res.headers.get('x-thotube-source') === 'catalog') data.catalog = true;
+      if (data && typeof data === 'object' && res.headers.get('x-thotube-source') === 'catalog') data.catalog = true;
       return data;
     } catch (error) {
       if (controller.signal.aborted) throw controller.signal.reason;
@@ -1346,6 +1346,7 @@
     });
   }
 
+  let directMetaUntil = 0;
   const videoMetaCache = new Map();
   const pendingVideoMeta = new Map();
   const enrichQueue = [];
@@ -1356,7 +1357,7 @@
     const { signal } = metaController;
     if (!VIDEO_ID.test(videoId)) return Promise.resolve(null);
     const cached = videoMetaCache.get(videoId);
-    if (cached && Date.now() - cached.time < API_CACHE_MS) return Promise.resolve(cached.data);
+    if (cached && Date.now() - cached.time < cached.ttl) return Promise.resolve(cached.data);
     if (pendingVideoMeta.has(videoId)) return pendingVideoMeta.get(videoId);
 
     const p = (async () => {
@@ -1365,7 +1366,14 @@
         : '';
       const worker = state.workerUrl ? `${state.workerUrl}?action=video&id=${encodeURIComponent(videoId)}` : '';
       const inv = `${state.apiInstances[0] || DEFAULT_INVIDIOUS_POOL[0]}/api/v1/videos/${encodeURIComponent(videoId)}?hl=vi`;
-      const sources = (directUntil > Date.now() ? [worker, inv, sameOrigin] : [worker, sameOrigin, inv]).filter(Boolean);
+      const sources = (Math.max(directUntil,directMetaUntil) > Date.now()
+        ? [worker, inv, sameOrigin] : [worker, sameOrigin, inv]).filter(Boolean);
+      let reserve = null;
+      const remember = (data,ttl) => {
+        if (videoMetaCache.size >= 300) videoMetaCache.delete(videoMetaCache.keys().next().value);
+        videoMetaCache.set(videoId,{time:Date.now(),data,ttl});
+        return data;
+      };
       for (const src of sources) {
         if (signal.aborted || navigator.onLine === false) return null;
         try {
@@ -1373,15 +1381,16 @@
           if (raw?.videoId !== videoId) continue;
           const norm = normalizeItem(raw);
           if (norm) {
-            if (videoMetaCache.size >= 300) videoMetaCache.delete(videoMetaCache.keys().next().value);
-            videoMetaCache.set(videoId, { time: Date.now(), data: norm });
-            return norm;
+            if (raw.catalog) { reserve = norm; continue; }
+            if (src === inv) directMetaUntil = Date.now() + 300000;
+            return remember(norm,API_CACHE_MS);
           }
         } catch (err) {
           if (signal.aborted || err.name === 'NotAllowedError') return null;
+          if (src === inv) directMetaUntil = 0;
         }
       }
-      return null;
+      return reserve && !signal.aborted ? remember(reserve,30000) : null;
     })().finally(() => {
       if (pendingVideoMeta.get(videoId) === p) pendingVideoMeta.delete(videoId);
     });

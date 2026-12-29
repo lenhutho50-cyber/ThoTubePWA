@@ -25,7 +25,7 @@ async function check(engine, worker) {
     const ctx = await browser.newContext({ ignoreHTTPSErrors: true, serviceWorkers: 'block', isMobile: true, hasTouch: true });
     const p = await ctx.newPage();
     p.setDefaultTimeout(6000);
-    const calls = [], errors = [];
+    const calls = [], errors = [], directMeta = [];
     p.on('pageerror', err => errors.push(err.message));
     let base;
     server = https.createServer({
@@ -33,6 +33,11 @@ async function check(engine, worker) {
     }, async (req, res) => {
       try {
         const url = new URL(req.url, base);
+        if (url.searchParams.get('action') === 'video') {
+          res.writeHead(200, {'Content-Type':'application/json','X-ThoTube-Source':'catalog'})
+            .end(JSON.stringify({videoId:url.searchParams.get('id'),title:'Fallback metadata'}));
+          return;
+        }
         if (['directqa','reserveqa','emptyqa'].includes(url.searchParams.get('q'))) {
           res.writeHead(200, {'Content-Type':'application/json','X-ThoTube-Source':'catalog'})
             .end(JSON.stringify([{videoId:'reservetest',title:url.searchParams.get('q') === 'emptyqa' ? 'Catalog after empty' : 'Reserve result'}]));
@@ -48,6 +53,12 @@ async function check(engine, worker) {
     await ctx.route(/^https:\/\/(?!127\.0\.0\.1:)/, route => {
       const u = new URL(route.request().url());
       if (u.hostname === 'yt.chocolatemoo53.com') {
+        if (u.pathname.startsWith('/api/v1/videos/')) {
+          const videoId = u.pathname.split('/').pop();
+          directMeta.push(videoId);
+          return route.fulfill({headers:{'Access-Control-Allow-Origin':'*'},
+            json:{videoId,title:'Direct metadata',viewCount:2000}});
+        }
         if (u.searchParams.get('q') === 'directqa') return route.fulfill({
           headers:{'Access-Control-Allow-Origin':'*'},json:[{videoId:'directvideo',title:'Direct result'}]});
         if (u.searchParams.get('q') === 'emptyqa') return route.fulfill({
@@ -63,6 +74,8 @@ async function check(engine, worker) {
     assert.equal((await ctx.cookies()).length,0);
     await p.locator('.video-card-title').first().filter({ hasText: 'QA' }).waitFor();
     assert.deepEqual(calls[0], ['trending', 200]);
+    for (let n=0;n<40 && !directMeta.length;n++) await p.waitForTimeout(75);
+    assert.ok(directMeta.length,'Try live metadata before accepting catalog metadata');
     await p.locator('#toggleSearchBtn').click();
     await p.locator('#searchInput').fill('music');
     await p.locator('#searchInput').press('Enter');
