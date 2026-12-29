@@ -74,25 +74,6 @@ button, input { font-family: inherit; }
   background: var(--bg);
 }
 
-/* Install Banner */
-.install-banner {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 8px 12px;
-  background: linear-gradient(90deg, rgba(239, 68, 68, 0.18), rgba(30, 58, 138, 0.24));
-  border-bottom: 1px solid rgba(239, 68, 68, 0.35);
-  font-size: 12px;
-  line-height: 1.35;
-}
-
-.install-banner-text {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
 .icon-btn-sm {
   border: 0;
   background: transparent;
@@ -1183,7 +1164,6 @@ body.in-app-fullscreen .top-bar,
 body.in-app-fullscreen .chips-bar,
 body.in-app-fullscreen .bottom-nav,
 body.in-app-fullscreen .floating-menu-btn,
-body.in-app-fullscreen .install-banner,
 body.in-app-fullscreen .watch-meta,
 body.in-app-fullscreen .live-chat-panel,
 body.in-app-fullscreen .collapsed-chat-bar,
@@ -1270,7 +1250,7 @@ body.watching .floating-menu-btn { opacity: 0.52; }
   backdrop-filter: none;
 }
 .search-wrap input, .sub-input, .dual-search-row input { font-size: 16px; }
-.search-wrap input::-webkit-search-cancel-button { -webkit-appearance: none; }
+#searchInput:placeholder-shown + #clearSearchBtn { display: none; }
 .sub-modal-body [style*="color:#d1d5db"],
 .sub-modal-body [style*="color:#9ca3af"] { color: rgba(255, 255, 255, 0.78) !important; }
 .modal-backdrop { padding-inline: max(12px, var(--left-safe)) max(12px, var(--right-safe)); }
@@ -2347,7 +2327,7 @@ html.oled .bottom-nav { background:#090909; }
 #dualResults .dual-item-sub { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 #dualResults .dual-item img { width:28%; }
 @media (orientation:portrait) and (min-height:600px) {
-  body.watching:has(#dualPane:not(.hidden)) :is(.chips-bar,.install-banner) { display:none; }
+  body.watching:has(#dualPane:not(.hidden)) .chips-bar { display:none; }
   body.watching:has(#dualPane:not(.hidden)) .watch-title { display:-webkit-box; -webkit-line-clamp:1; -webkit-box-orient:vertical; overflow:hidden; overflow-wrap:anywhere; min-width:0; }
   body.watching:has(#dualPane:not(.hidden)) .watch-top-btns { flex:none; }
   body.watching:has(#dualPane:not(.hidden)) .watch-meta { padding-block:6px; }

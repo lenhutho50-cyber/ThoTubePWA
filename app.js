@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = '4.1.3';
+  const APP_VERSION = '4.1.4';
   const activatedBuild = !!document.querySelector('script[src="/session-guard.js"]');
   const VIDEO_ID = /^[A-Za-z0-9_-]{11}$/;
   const API_CACHE_MS = 120_000;
@@ -84,8 +84,6 @@
     updateBanner: $('updateBanner'),
     applyUpdateBtn: $('applyUpdateBtn'),
     dismissUpdateBtn: $('dismissUpdateBtn'),
-    iosInstallBanner: $('iosInstallBanner'),
-    dismissInstallBanner: $('dismissInstallBanner'),
     closeSearchBtn: $('closeSearchBtn'),
     topBar: $('topBar'),
     brandHomeBtn: $('brandHomeBtn'),
@@ -399,17 +397,6 @@
     });
     window.addEventListener('offline', sync);
     sync();
-  }
-
-  function checkIosInstallBanner() {
-    const isIos = /iphone|ipad|ipod/i.test(navigator.userAgent) ||
-      (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-    const isStandalone = window.navigator.standalone === true ||
-      window.matchMedia('(display-mode: standalone)').matches;
-    const dismissed = readStorage('thotube_install_dismissed') === '1';
-    if (isIos && !isStandalone && !dismissed) {
-      els.iosInstallBanner.classList.remove('hidden');
-    }
   }
 
   // Bound the entire request chain, independently of UI cancellation.
@@ -3672,11 +3659,6 @@
     };
     els.dismissUpdateBtn.onclick = () => els.updateBanner.classList.add('hidden');
 
-    els.dismissInstallBanner.onclick = () => {
-      writeStorage('thotube_install_dismissed', '1');
-      els.iosInstallBanner.classList.add('hidden');
-    };
-
     els.brandHomeBtn.onclick = () => {
       closeSearchMode(true);
       if (state.currentVideo && !state.isMinimized) minimizePlayer();
@@ -4182,7 +4164,6 @@
   initServiceWorker();
   initNetworkStatus();
   applyPreferences();
-  checkIosInstallBanner();
   wireEvents();
   restoreSession();
 })();

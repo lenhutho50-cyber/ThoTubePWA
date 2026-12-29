@@ -75,3 +75,9 @@ Phiên bản mới hiển thị gợi ý sẵn có ngay và chỉ tải YouTube 
 ### 4.1.3 · Thông tin video
 
 Cloudflare đã tự chạy lúc 22:30 ngày 29/12/2026 giờ Việt Nam trên 4.1.2, cập nhật 150 video. Nguồn chi tiết báo HTTP 403 dù các nhóm tìm kiếm và năm kênh RSS cập nhật thành công. Bổ sung thử nguồn trực tiếp khi Worker chỉ trả thông tin lưu sẵn. Bảo lưu thêm lượt xem, ảnh kênh và tên định danh khi có dữ liệu. Trang trạng thái tiếp tục báo riêng lỗi của nguồn chi tiết trên Worker.
+
+### 4.1.4 · Giao diện iPhone
+
+- Bỏ hẳn lời nhắc cài đặt ở đầu trang và xử lý đóng lời nhắc. Giữ nguyên thông báo cập nhật và ngoại tuyến.
+- Ô tìm kiếm chỉ có một nút xóa khi có nội dung. Kiểm thử tự động việc xóa và giữ tiêu điểm.
+- Chromium và WebKit qua kiểm thử giao diện và cập nhật. WebKit mô phỏng iPhone 17 với giao diện cục bộ và API đang chạy đã tải từ 12 lên 24 video, tìm kiếm, xoay ngang và dọc rồi thu nhỏ cùng iframe. Chưa thử iPhone thật. WebKit Windows không phát được tệp mẫu cục bộ, đã kiểm tra giao diện báo lỗi.
