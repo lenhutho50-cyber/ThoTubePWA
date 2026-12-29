@@ -21,5 +21,6 @@ jobs:
       - run: node activation/prepare.mjs
       - run: node --test tests/*.test.*
       - run: node tests/activation-browser.cjs
+      - run: node tests/ad-audit.cjs
       - run: node tests/smoke.cjs
       - run: node tests/iphone.cjs

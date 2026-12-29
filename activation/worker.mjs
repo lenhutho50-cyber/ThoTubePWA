@@ -196,7 +196,7 @@ function extractHandle(item) {
 }
 
 function feedVideoMetadata(item) {
-  if (!item || item.isAd === true || item.isSponsored === true || /^(ad|sponsored|promoted)$/i.test(item.type) || typeof item.videoId !== 'string' || !/^[\w-]{11}$/.test(item.videoId)
+  if (!item || item.isAd === true || item.isSponsored === true || /^(ad|sponsored|promoted)$/i.test(String(item.type).trim()) || typeof item.videoId !== 'string' || !/^[\w-]{11}$/.test(item.videoId)
       || typeof item.title !== 'string' || !item.title.trim()) return null;
   const result = {};
   for (const key of ['videoId', 'title', 'author', 'publishedText', 'viewText', 'viewCountText']) {
