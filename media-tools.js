@@ -331,7 +331,7 @@
       }
       let worker;
       try {
-        worker = new Worker('./mp3-worker.js?v=4.1.4');
+        worker = new Worker('./mp3-worker.js?v=4.1.5');
       } catch (err) {
         reject(new Error('WORKER_UNAVAILABLE'));
         return;

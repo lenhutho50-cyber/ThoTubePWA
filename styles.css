@@ -1725,6 +1725,29 @@ body.has-mini-player .main-content {
   }
 }
 
+/* Reserve space beside the feed instead of stacking the 200px embed above both bars. */
+@media (orientation: landscape) and (max-height: 600px) and (min-width: 540px) {
+  body.has-mini-player {
+    --mini-width: clamp(228px, calc((100vw - var(--left-safe) - var(--right-safe)) * .45), 356px);
+    --mini-right: calc(var(--right-safe) + 8px);
+    --mini-offset: calc(var(--mini-right) + var(--mini-width) + 8px);
+    --mini-bottom: max(calc(var(--bot-safe) + 4px), calc((100dvh - 264px + var(--bot-safe) - var(--top-safe)) / 2));
+  }
+  body.has-mini-player .app-shell { padding-right: var(--mini-offset); }
+  body.has-mini-player .bottom-nav { right: var(--mini-offset); bottom: max(8px, var(--bot-safe)); }
+  body.has-mini-player .main-content { padding-bottom: calc(74px + var(--bot-safe)); }
+  body.has-mini-player :is(.watch-section.is-mini, .mini-player-bar) {
+    left: auto;
+    right: var(--mini-right);
+    width: var(--mini-width);
+  }
+  body.has-mini-player .watch-section.is-mini { bottom: calc(var(--mini-bottom) + 62px); }
+  body.has-mini-player .mini-player-bar { bottom: var(--mini-bottom); }
+  body.has-mini-player .mini-player-info img { display: none; }
+  body.has-mini-player .mini-player-text span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  body.has-mini-player .premium-wordmark { display: none; }
+}
+
 /* ---- v3.2.0 Uniform SVG Icons & Adaptive Apple Liquid Glass ---- */
 :root {
   --panel-bg: rgba(22, 23, 30, 0.92);

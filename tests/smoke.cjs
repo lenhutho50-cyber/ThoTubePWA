@@ -23,8 +23,8 @@ const server = createServer(async (req, res) => {
   try {
     let body = await readFile(join(root, rel));
     // Emulate the next complete release on the same URL for the SW upgrade test.
-    if (version !== '4.1.4' && ['sw.js', 'app.js', 'media-tools.js', 'index.html'].includes(rel)) {
-      body = body.toString('utf8').replaceAll('4.1.4', version);
+    if (version !== '4.1.5' && ['sw.js', 'app.js', 'media-tools.js', 'index.html'].includes(rel)) {
+      body = body.toString('utf8').replaceAll('4.1.5', version);
     }
     res.writeHead(200, { 'Content-Type': mime[extname(rel)], 'Cache-Control': 'no-store', Connection: 'close' }).end(body);
   } catch (_) { res.writeHead(404).end(); }
@@ -77,7 +77,7 @@ function youtubeFixture() {
 const fixture = '(' + youtubeFixture.toString() + ')()';
 
 async function smoke(engine, url) {
-  version = '4.1.4';
+  version = '4.1.5';
   const browser = await engine.launch(engine === chromium && process.env.CHROMIUM_PATH
     ? { executablePath: process.env.CHROMIUM_PATH } : {});
   try {
@@ -193,6 +193,33 @@ async function smoke(engine, url) {
     await page.locator('#exitFullscreenBtn').waitFor({state:'hidden'});
     assert.equal(await iframe.evaluate(el => el.isConnected), true);
     assert.equal(await page.evaluate(() => window.mockYT.created), 1);
+    for (const [width,height,side,bottom] of [[756,352,62,21],[756,352,0,0],[667,320,44,21],[874,402,62,21]]) {
+      await page.locator('#minimizeWatchBtn').click();
+      const safe = await page.addStyleTag({content:
+        ':root{--left-safe:'+side+'px;--right-safe:'+side+'px;--bot-safe:'+bottom+'px}'});
+      await page.setViewportSize({width,height});
+      await page.locator('#miniPlayerBar').waitFor();
+      const mini = await iframe.boundingBox();
+      const controls = await page.locator('#miniPlayerBar').boundingBox();
+      assert.ok(mini.width >= 200 && mini.height >= 200 && mini.y >= 0);
+      assert.ok(mini.x + mini.width <= width-side && mini.y + mini.height <= controls.y);
+      assert.ok(controls.y + controls.height <= height-bottom);
+      for (const selector of ['#topBar','#bottomNav','#mainContent']) {
+        const box = await page.locator(selector).boundingBox();
+        assert.ok(box.x + box.width <= mini.x, selector + ' overlaps mini');
+      }
+      await page.locator('#miniPlayerInfo').click();
+      await page.locator('body.in-app-fullscreen').waitFor();
+      assert.ok(await page.locator('#bottomNav').isHidden());
+      const full = await iframe.boundingBox();
+      assert.ok(full.x >= side && full.x + full.width <= width-side && full.y + full.height <= height-bottom);
+      assert.ok(full.width > mini.width && full.height >= 200);
+      await page.setViewportSize(portrait);
+      await safe.evaluate(el => el.remove());
+      await page.locator('#exitFullscreenBtn').waitFor({state:'hidden'});
+      assert.ok(await iframe.evaluate(el => el.isConnected));
+      assert.equal(await page.evaluate(() => window.mockYT.loads.length), 1);
+    }
     await page.locator('#watchSavePlaylistBtn').click();
     await page.locator('#watchLyricsBtn').click();
     await page.getByText('Một câu hát', { exact: false }).waitFor();
@@ -349,12 +376,12 @@ async function smoke(engine, url) {
     await swPage.goto(url, {waitUntil:'domcontentloaded'});
     await swPage.waitForFunction(() => !!navigator.serviceWorker.controller, null, { polling: 200 });
     assert.equal(swLoads, 1, 'first service worker install must not reload');
-    version = '4.1.5';
+    version = '4.1.6';
     await swPage.evaluate(async () => (await navigator.serviceWorker.getRegistration()).update());
     await swPage.locator('#updateBanner').waitFor();
     assert.equal(swLoads, 1, 'a pending update must not reload');
     await swPage.locator('#applyUpdateBtn').click();
-    await swPage.waitForFunction(() => !!document.querySelector('script[src*="4.1.5"]'));
+    await swPage.waitForFunction(() => !!document.querySelector('script[src*="4.1.6"]'));
     assert.equal(await swPage.locator('html').getAttribute('data-theme'), 'light');
     assert.equal(await swPage.evaluate(() => JSON.parse(localStorage.getItem('thotube_playlist')).length), 1);
     assert.equal(swLoads, 2, 'only explicit updates reload');

@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = '4.1.4';
+  const APP_VERSION = '4.1.5';
   const activatedBuild = !!document.querySelector('script[src="/session-guard.js"]');
   const VIDEO_ID = /^[A-Za-z0-9_-]{11}$/;
   const API_CACHE_MS = 120_000;
@@ -2039,11 +2039,14 @@
     els.mainContent.scrollTop = state.savedScrollY;
   }
 
+  const phoneLandscape = matchMedia('(orientation: landscape) and (max-height: 600px)');
+
   function restorePlayer() {
     if (!state.currentVideo || !state.isMinimized) return;
     state.savedScrollY = els.mainContent.scrollTop;
     setWatchLayout(false);
     els.mainContent.scrollTop = watchScroll;
+    if (phoneLandscape.matches) enterInAppFullscreen();
   }
 
   function closePlayer() {
@@ -3767,7 +3770,7 @@
       }
     };
 
-    matchMedia('(orientation: landscape) and (max-height: 600px)').addEventListener('change', (event) => {
+    phoneLandscape.addEventListener('change', (event) => {
       if (event.matches) enterInAppFullscreen();
       else if (!document.body.classList.contains('force-landscape')) exitInAppFullscreen();
     });
