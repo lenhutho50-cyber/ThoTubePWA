@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = '4.1.0';
+  const APP_VERSION = '4.1.1';
   const activatedBuild = !!document.querySelector('script[src="/session-guard.js"]');
   const VIDEO_ID = /^[A-Za-z0-9_-]{11}$/;
   const API_CACHE_MS = 120_000;
@@ -434,6 +434,8 @@
     }
   }
 
+  // An upstream can be reachable from the phone even when its edge route is down.
+  let directUntil = 0;
   async function apiGet(action, params = {}, signal) {
     const query = new URLSearchParams({ action, ...params });
     const key = state.workerUrl + '|' + query;
@@ -445,7 +447,7 @@
       if (cached) return cached.items;
       throw new Error('Offline');
     }
-    const endpoint = '/api/v1/' + action + '?' + new URLSearchParams({ region: 'VN', hl: 'vi', ...params });
+    const endpoint = '/api/v1/' + action + '?' + new URLSearchParams({ region: 'VN', hl: 'vi', ...(action === 'search' ? {type:'video'} : {}), ...params });
     const sameOriginApi = location.protocol === 'https:' && (activatedBuild || location.hostname.endsWith('.workers.dev'))
       ? new URL('/api/feed?' + query, location.origin)
       : null;
@@ -458,7 +460,7 @@
       attempted.add(url);
       const isPrimary = url === worker?.href || url === sameOriginApi?.href;
       const items = await fetchJsonWithTimeout(url, Math.min(isPrimary ? 4500 : 2900, deadline - Date.now()), signal);
-      if (!Array.isArray(items) || (items.length && !items.some(item => VIDEO_ID.test(item?.videoId) && item?.title))) throw new Error('Danh sách không hợp lệ');
+      if (!Array.isArray(items) || (!items.length && action === 'trending') || (items.length && !items.some(item => VIDEO_ID.test(item?.videoId) && item?.title))) throw new Error('Danh sách không hợp lệ');
       return items;
     }
     function save(items) {
@@ -468,9 +470,23 @@
       apiCache.set(key, { time: Date.now(), items: limited });
       return limited;
     }
-    for (const url of [worker?.href, sameOriginApi?.href, ...state.apiInstances.map((host) => new URL(endpoint, host).href)].filter(Boolean).slice(0, 4)) {
-      try { return save(await trySource(url)); } catch (error) { if (signal?.aborted || error.name === 'NotAllowedError') throw error; }
+    const direct = state.apiInstances.map(host => new URL(endpoint,host).href);
+    const routes = directUntil > Date.now() ? [...direct,sameOriginApi?.href] : [sameOriginApi?.href,...direct];
+    let reserve = null;
+    for (const url of [worker?.href,...routes].filter(Boolean).slice(0,4)) {
+      try {
+        const items = await trySource(url);
+        if (items.catalog) { reserve = items; continue; }
+        if (direct.includes(url) && sameOriginApi) directUntil = Date.now() + 300000;
+        if (url === sameOriginApi?.href) directUntil = 0;
+        if (!items.length && reserve?.length) continue;
+        return save(items);
+      } catch (error) {
+        if (signal?.aborted) throw error;
+        if (direct.includes(url)) directUntil = 0;
+      }
     }
+    if (reserve) return save(reserve);
     if (cached) return cached.items;
     try {
       const list = await fetchJsonWithTimeout('https://api.invidious.io/instances.json?sort_by=health', Math.min(2000, Math.max(1, deadline - Date.now())), signal);
@@ -1346,7 +1362,7 @@
         : '';
       const worker = state.workerUrl ? `${state.workerUrl}?action=video&id=${encodeURIComponent(videoId)}` : '';
       const inv = `${state.apiInstances[0] || DEFAULT_INVIDIOUS_POOL[0]}/api/v1/videos/${encodeURIComponent(videoId)}?hl=vi`;
-      const sources = [sameOrigin, worker, inv].filter(Boolean);
+      const sources = (directUntil > Date.now() ? [worker, inv, sameOrigin] : [worker, sameOrigin, inv]).filter(Boolean);
       for (const src of sources) {
         if (signal.aborted || navigator.onLine === false) return null;
         try {
@@ -3555,7 +3571,7 @@
         <h3>Giao diện và phát video</h3>
         <div id="preferenceRows"></div>
         <h3>Sao lưu cài đặt</h3>
-        <p>Chỉ lưu các tùy chọn trên và chế độ sáng tối. Mã kích hoạt và dữ liệu cá nhân không nằm trong tệp.</p>
+        <p>Chỉ lưu các tùy chọn trên và chế độ sáng tối. Tệp không chứa lịch sử hay dữ liệu cá nhân.</p>
         <div class="ctrl-row">
           <button id="exportPrefs" class="btn-glass-sm" type="button">Xuất tệp</button>
           <button id="importPrefs" class="btn-glass-sm" type="button">Nhập tệp</button>

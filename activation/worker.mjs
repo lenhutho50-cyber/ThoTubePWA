@@ -387,12 +387,12 @@ export default {
       if (PUBLIC_FILES.has(url.pathname)) return await env.ASSETS.fetch(request);
       if (open && url.pathname === '/api/health') {
         const row = await readState(env.FEEDS,'health');
-        return Response.json({version:'4.1.0',checkedAt:row?.updated ?? null,...row?.data},
+        return Response.json({version:'4.1.1',checkedAt:row?.updated ?? null,...row?.data},
           {headers:{'Cache-Control':'public, max-age=60'}});
       }
       const active = open || await authorized(request, env.DB);
       if (url.pathname === '/session') return reply(null, {
-        status: active ? 204 : 401, headers: { 'X-ThoTube-Version': '4.1.0' }
+        status: active ? 204 : 401, headers: { 'X-ThoTube-Version': '4.1.1' }
       });
       if (url.pathname === '/activate') return active ? redirect('/') : activationPage();
       if (!active) {

@@ -21,7 +21,7 @@ await writeFile(join(destination, 'index.html'),
   '<link rel="icon" type="image/png" sizes="48x48" href="./icons/favicon.png?v=2">' +
   '<style>body{margin:0;min-height:100svh;display:grid;place-items:center;text-align:center;color-scheme:dark;background:#0f0f0f;font:16px system-ui}a{color:#fff}img{display:block;margin:auto}</style>' +
   '<body><main><img src="./icons/thotube-logo.webp?v=2" width="150" height="150" alt="Tho Tube">' +
-  '<p><a href="' + target.href + '">Mở Tho Tube để kích hoạt</a></p></main></body></html>');
+  '<p><a href="' + target.href + '">Mở Tho Tube Premium</a></p></main></body></html>');
 const sw = 'const TARGET = ' + JSON.stringify(target.href) + ';\n' +
   "self.addEventListener('install', (event) => event.waitUntil(self.skipWaiting()));\n" +
   "self.addEventListener('activate', (event) => event.waitUntil((async () => {\n" +
