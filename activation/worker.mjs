@@ -196,7 +196,7 @@ function extractHandle(item) {
 }
 
 function feedVideoMetadata(item) {
-  if (!item || typeof item.videoId !== 'string' || !/^[\w-]{11}$/.test(item.videoId)
+  if (!item || item.isAd === true || item.isSponsored === true || /^(ad|sponsored|promoted)$/i.test(item.type) || typeof item.videoId !== 'string' || !/^[\w-]{11}$/.test(item.videoId)
       || typeof item.title !== 'string' || !item.title.trim()) return null;
   const result = {};
   for (const key of ['videoId', 'title', 'author', 'publishedText', 'viewText', 'viewCountText']) {
@@ -225,6 +225,13 @@ function feedVideoMetadata(item) {
 const channels = ['UCWEYgC77_ZlbDxStQyzOwfA','UCXmAsrwLhR2io0YS6xcD54A',
   'UCPxDmJBnF04qaN_Jt5Qew_g','UCkna2OcuN1E6u5I8GVtdkOw','UCQ4JPrrur8XOuxNugXmc39g'];
 const topics = ['karaoke beat chuẩn','nhạc trẻ mới nhất','bolero trữ tình'];
+// Additional public channel feeds cover each offline category without a search API key.
+const musicChannels = [
+  'UCRmTtUMRGr2uC-c6L3r90NQ','UCmmZ9wPFUp-v7U_jQEKnp4g','UCP7iucvn_NtNbqIucAoiIaQ',
+  'UCaQdDZX9Qdc_hQoPniPmw7g','UCEY_NBZzmBrem6JuRQAWCdQ','UCNqz53FCc3mUg5NyzHxsXGQ',
+  'UCdegjMAM6w7Mw8yRFJqvorg','UCNLL7oTcn3dOG6J5d9nmCrg','UCnyA0-s59wttVMIwCuA71Jw'
+];
+
 function normalizeText(text) {
   return text.normalize('NFD').toLowerCase().replace(/đ/g,'d').replace(/\p{M}/gu,'')
     .replace(/[^\p{L}\p{N}]+/gu,' ').trim();
@@ -347,10 +354,12 @@ export async function checkFeeds(env, scheduledTime = null) {
     }
     return null;
   }
-  const queries = ['action=trending', ...topics.map(q=>'action=search&q='+encodeURIComponent(q))];
+  const useRss = env.SEARCH_SOURCE === 'rss';
+  const monitored = useRss ? channels.concat(musicChannels) : channels;
+  const queries = ['action=trending', ...(useRss ? [] : topics).map(q=>'action=search&q='+encodeURIComponent(q))];
   const batches = await Promise.all(queries.map(async (params,i) =>
     (await probe(params,i ? 'search'+i : 'home'))?.slice(0,30) || []));
-  const feeds = await Promise.all(channels.map(async (id,i) => {
+  const feeds = await Promise.all(monitored.map(async (id,i) => {
     try {
       const list = await channelItems(id);
       if (!list.length) failures['rss'+i] = 'no-valid-items';
@@ -359,15 +368,24 @@ export async function checkFeeds(env, scheduledTime = null) {
   }));
   const id = batches.flat()[0]?.videoId || feeds.flat()[0]?.videoId ||
     usable(priorApi,Date.now())[0]?.videoId || usable(priorRss,Date.now())[0]?.videoId;
-  const primaryVideo = id ? !!await probe('action=video&id='+id,'video') : null;
-  const alt = id && !primaryVideo ? await alternateDetails(origins,id,Date.now()+2600) : null;
+  const primaryVideo = !id ? null : useRss
+    ? !!await alternateDetails([],id,Date.now()+1600)
+    : !!await probe('action=video&id='+id,'video');
+  if (useRss && id && !primaryVideo) failures.video = 'oembed-unavailable';
+  const alt = id && !primaryVideo && !useRss ? await alternateDetails(origins,id,Date.now()+2600) : null;
   const video = id ? primaryVideo || !!alt : null;
-  const videoSource = primaryVideo ? 'online' : alt?.source ?? null;
+  const videoSource = primaryVideo ? (useRss ? 'oembed' : 'online') : alt?.source ?? null;
   const now = Date.now();
   const api = await refreshPool(db,'api',batches.map((list,i)=>[queries[i],list]),priorApi,now);
-  const rss = await refreshPool(db,'rss',feeds.map((list,i)=>[channels[i],list]),priorRss,now);
-  const searches = batches.slice(1).filter(list=>list.length).length;
+  const rss = await refreshPool(db,'rss',feeds.map((list,i)=>[monitored[i],list]),priorRss,now);
+  // Count only results from this run, never mask a failed refresh with stale rows.
+  const searches = useRss ? topics.filter((q,i)=>{
+    if (searchCatalog(feeds.flat(),q).length) return true;
+    failures['search'+(i+1)] = 'no-fresh-matches';
+    return false;
+  }).length : batches.slice(1).filter(list=>list.length).length;
   const summary = {scheduledTime,checkedAt:now,home:!!batches[0].length,search:searches>0,
+    searchSource:useRss?'rss-index':'online',monitoredChannels:monitored.length,
     searches,video,primaryVideo,videoSource,channels:feeds.filter(list=>list.length).length,
     available:new Set([...api,...rss].map(v=>v.videoId)).size};
   const runs = priorHealth?.data?.runs || [];
@@ -382,7 +400,7 @@ async function healthResponse(db) {
   const {runs=[],...data} = row?.data || {};
   const last = runs.at(-1)?.scheduledTime || null;
   const scheduler = !last ? 'unverified' : Date.now()-last > INTERVAL+10*60000 ? 'late' : 'on-time';
-  return Response.json({version:'4.1.6',checkedAt:row?.updated ?? null,...data,
+  return Response.json({version:'4.1.7',checkedAt:row?.updated ?? null,...data,
     scheduler,lastScheduledAt:last,intervalMinutes:30,recordedRuns:runs.length,
     missedIntervals:runs.slice(1).reduce((n,r,i)=>n+Math.max(0,Math.round((r.scheduledTime-runs[i].scheduledTime)/INTERVAL)-1),0),
     recent:runs.slice(-4)}, {headers:{'Cache-Control':'no-store'}});
@@ -401,12 +419,18 @@ async function backup(env, url, query) {
   if (!all.length) return null;
   if (query.action === 'video') return pool.get(url.searchParams.get('id')) || null;
   if (query.action === 'trending') return all.slice(0,70);
-  const words = normalizeText(url.searchParams.get('q')).split(' ').filter(Boolean);
+  return searchCatalog(all,url.searchParams.get('q'));
+}
+
+function searchCatalog(all,q) {
+  // In the preset "nhac tre moi nhat", "moi nhat" is a sort order, not a title requirement.
+  const term = normalizeText(q);
+  const words = (term === 'nhac tre moi nhat' ? 'nhac tre' : term).split(' ').filter(Boolean);
   if (!words.length) return [];
   return all.filter(v => {
-    const text = normalizeText(v.title+' '+v.author);
+    const text = normalizeText(v.title+' '+(v.author || ''));
     return words.every(word=>text.includes(word));
-  }).slice(0,60);
+  }).sort((a,b)=>(b.published || 0)-(a.published || 0)).slice(0,60);
 }
 
 const slowUntil = new Map();
@@ -419,8 +443,10 @@ async function handleFeedProxy(url, env, ctx) {
     return Response.json({ error: 'Invalid parameters' }, { status: 400, headers: { 'cache-control': 'no-store' } });
   }
   const cache = globalThis.caches?.default;
-  const origins = feedOrigins(env.INVIDIOUS_ORIGINS || DEFAULT_FEED_ORIGIN);
-  const cacheUrl = new URL('/cache/v416' + query.target, url.origin);
+  const indexed = env.SEARCH_SOURCE === 'rss' && (query.action === 'video' ||
+    (query.action === 'search' && !url.searchParams.has('features')));
+  const origins = indexed ? [] : feedOrigins(env.INVIDIOUS_ORIGINS || DEFAULT_FEED_ORIGIN);
+  const cacheUrl = new URL('/cache/v417' + query.target, url.origin);
   cacheUrl.searchParams.set('sources', origins.join(','));
   const cacheKey = new Request(cacheUrl);
   const hit = await cache?.match(cacheKey).catch(() => null);
@@ -443,6 +469,10 @@ async function handleFeedProxy(url, env, ctx) {
     } catch {}
     if (query.action === 'trending') slowUntil.set(key,Date.now()+30000);
   }
+  if (indexed) {
+    payload = await backup(env,url,query).catch(()=>null);
+    if (payload) source = 'catalog';
+  }
   if (!payload && query.action === 'video') {
     const alt = await alternateDetails(origins,url.searchParams.get('id'),Math.min(deadline,Date.now()+2150));
     if (alt) { payload = alt.item; source = alt.source; }
@@ -461,7 +491,7 @@ async function handleFeedProxy(url, env, ctx) {
       } catch {}
     }
   }
-  if (!payload || (Array.isArray(payload) && !payload.length) || source === 'oembed') {
+  if (!indexed && (!payload || (Array.isArray(payload) && !payload.length) || source === 'oembed')) {
     const saved = await backup(env,url,query).catch(()=>null);
     if (saved && (!payload || saved.length)) {
       payload = saved;
@@ -499,7 +529,7 @@ export default {
       }
       const active = open || await authorized(request, env.DB);
       if (url.pathname === '/session') return reply(null, {
-        status: active ? 204 : 401, headers: { 'X-ThoTube-Version': '4.1.6' }
+        status: active ? 204 : 401, headers: { 'X-ThoTube-Version': '4.1.7' }
       });
       if (url.pathname === '/activate') return active ? redirect('/') : activationPage();
       if (!active) {

@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = '4.1.6';
+  const APP_VERSION = '4.1.7';
   const activatedBuild = !!document.querySelector('script[src="/session-guard.js"]');
   const VIDEO_ID = /^[A-Za-z0-9_-]{11}$/;
   const API_CACHE_MS = 120_000;
@@ -408,7 +408,7 @@
     const timer = setTimeout(() => controller.abort(new DOMException('Timeout', 'TimeoutError')), timeoutMs);
     try {
       const res = await fetch(url, { signal: controller.signal, credentials: 'same-origin' });
-      if (!res.ok || Number(res.headers.get('content-length')) > 2_000_000) throw new Error('Invalid response: ' + res.status);
+      if (!res.ok || Number(res.headers.get('content-length')) > 2_000_000) throw Object.assign(new Error('Invalid response: ' + res.status), { status: res.status });
       const data = await res.json();
       if (data && typeof data === 'object' && res.headers.get('x-thotube-source') === 'catalog') data.catalog = true;
       return data;
@@ -423,6 +423,7 @@
 
   // An upstream can be reachable from the phone even when its edge route is down.
   let directUntil = 0;
+  let searchDeniedUntil = 0;
   async function apiGet(action, params = {}, signal) {
     const query = new URLSearchParams({ action, ...params });
     const key = state.workerUrl + '|' + query;
@@ -457,8 +458,10 @@
       apiCache.set(key, { time: Date.now(), items: limited });
       return limited;
     }
-    const direct = state.apiInstances.map(host => new URL(endpoint,host).href);
-    const directFirst = directUntil > Date.now() || (sameOriginApi && params.features === 'live');
+    const publicSearch = !worker && sameOriginApi && action === 'search';
+    const cooling = publicSearch && searchDeniedUntil > Date.now();
+    const direct = cooling ? [] : state.apiInstances.map(host => new URL(endpoint,host).href);
+    const directFirst = directUntil > Date.now() || publicSearch;
     const routes = directFirst ? [...direct,sameOriginApi?.href] : [sameOriginApi?.href,...direct];
     let reserve = null, empty = null;
     for (const url of [worker?.href,...routes].filter(Boolean).slice(0,4)) {
@@ -467,18 +470,22 @@
         if (items.catalog) { reserve = items; continue; }
         // A reachable but empty direct API can mask a useful fallback.
         if (!items.length) { empty = items; continue; }
-        if (direct.includes(url) && sameOriginApi && params.features !== 'live') directUntil = Date.now() + 300000;
+        if (direct.includes(url) && sameOriginApi && !publicSearch) directUntil = Date.now() + 300000;
         if (url === sameOriginApi?.href) directUntil = 0;
         return save(items);
       } catch (error) {
         if (signal?.aborted) throw error;
-        if (direct.includes(url)) directUntil = 0;
+        if (direct.includes(url)) {
+          directUntil = 0;
+          if (publicSearch && [403,429].includes(error.status)) searchDeniedUntil = Date.now() + 60000;
+        }
       }
     }
     if (reserve?.length) return save(reserve);
     if (empty) return save(empty);
     if (reserve) return save(reserve);
     if (cached) return cached.items;
+    if (publicSearch && searchDeniedUntil > Date.now()) throw new Error('Search provider unavailable');
     try {
       const list = await fetchJsonWithTimeout('https://api.invidious.io/instances.json?sort_by=health', Math.min(2000, Math.max(1, deadline - Date.now())), signal);
       for (const [domain, meta] of (Array.isArray(list) ? list : []).filter((entry) => Array.isArray(entry)).slice(0, 8)) {
@@ -634,7 +641,7 @@
   function normalizeItem(raw) {
     if (!raw || typeof raw.videoId !== 'string' || !VIDEO_ID.test(raw.videoId)) return null;
     const title = typeof raw.title === 'string' ? raw.title.trim().slice(0, 500) : '';
-    if (!title || SPAM_REGEX.test(title)) return null;
+    if (!title || isCommercialSpam(raw)) return null;
     const lengthSeconds = Number(raw.lengthSeconds || 0);
     // Only trust explicit live metadata flags; never infer live state from title text alone.
     const isLive = raw.liveNow === true || raw.isLive === true;
@@ -663,7 +670,10 @@
 
   function isCommercialSpam(item) {
     if (!item || !item.title) return true;
-    return SPAM_REGEX.test(item.title) || COMMERCIAL_SPAM_REGEX.test(item.title);
+    if (item.isAd === true || item.isSponsored === true || /^(ad|sponsored|promoted)$/i.test(item.type)) return true;
+    const label = String(item.title).normalize('NFKC').replace(/[\u200B-\u200D\uFEFF]/g, '').replace(/\s+/g, ' ').trim();
+    return SPAM_REGEX.test(label) || COMMERCIAL_SPAM_REGEX.test(label) ||
+      /^\[(?:ad|sponsored|qu\u1ea3ng c\u00e1o)\]/iu.test(label);
   }
 
   function titleFingerprint(title) {
@@ -790,12 +800,9 @@
   }
 
   function allocateSmartFeed(rawItems, category = 'home', tastes = null) {
-    const cleanAll = dedupeItems((Array.isArray(rawItems) ? rawItems : []).filter(it => it &&
+    const working = dedupeItems((Array.isArray(rawItems) ? rawItems : []).filter(it => it && !isCommercialSpam(it) &&
       !(prefs.hideShorts && it.isShort) && !(prefs.hideLive && category === 'home' && it.isLive)));
-    if (!cleanAll.length) return [];
-
-    const filtered = cleanAll.filter((it) => !isCommercialSpam(it));
-    const working = filtered.length >= 4 ? filtered : cleanAll;
+    if (!working.length) return [];
 
     if (category === 'live') {
       const liveOnly = working
@@ -1369,7 +1376,7 @@
           if (raw?.videoId !== videoId) continue;
           const norm = normalizeItem(raw);
           if (norm) {
-            if (raw.catalog) { reserve = norm; continue; }
+            if (raw.catalog && Date.now() >= preferWorkerUntil) { reserve = norm; continue; }
             if (src === inv) preferWorkerUntil = 0;
             return remember(norm,API_CACHE_MS);
           }

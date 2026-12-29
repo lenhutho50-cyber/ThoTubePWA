@@ -25,7 +25,7 @@ async function check(engine, worker) {
     const ctx = await browser.newContext({ ignoreHTTPSErrors: true, serviceWorkers: 'block', isMobile: true, hasTouch: true });
     const p = await ctx.newPage();
     p.setDefaultTimeout(6000);
-    const calls = [], errors = [], directMeta = [];
+    const calls = [], errors = [], directMeta = [], externalSearch = [];
     p.on('pageerror', err => errors.push(err.message));
     let base;
     server = https.createServer({
@@ -38,9 +38,9 @@ async function check(engine, worker) {
             .end(JSON.stringify({videoId:url.searchParams.get('id'),title:'Fallback metadata'}));
           return;
         }
-        if (['directqa','reserveqa','emptyqa'].includes(url.searchParams.get('q'))) {
+        if (['directqa','reserveqa','emptyqa','deniedqa','coolqa'].includes(url.searchParams.get('q'))) {
           res.writeHead(200, {'Content-Type':'application/json','X-ThoTube-Source':'catalog'})
-            .end(JSON.stringify([{videoId:'reservetest',title:url.searchParams.get('q') === 'emptyqa' ? 'Catalog after empty' : 'Reserve result'}]));
+            .end(JSON.stringify([{videoId:'reservetest',title:'Catalog '+url.searchParams.get('q')}]));
           return;
         }
         const result = await worker.fetch(new Request(url, { headers:req.headers }), env);
@@ -59,6 +59,10 @@ async function check(engine, worker) {
           return route.fulfill({headers:{'Access-Control-Allow-Origin':'*'},
             json:{videoId,title:'Direct metadata',viewCount:2000}});
         }
+        externalSearch.push(u.searchParams.get('q'));
+        if (u.searchParams.get('q') === 'music') return route.abort();
+        if (u.searchParams.get('q') === 'deniedqa') return route.fulfill({
+          status:403,headers:{'Access-Control-Allow-Origin':'*'},json:{}});
         if (u.searchParams.get('q') === 'directqa') return route.fulfill({
           headers:{'Access-Control-Allow-Origin':'*'},json:[{videoId:'directvideo',title:'Direct result'}]});
         if (u.searchParams.get('q') === 'emptyqa') return route.fulfill({
@@ -81,12 +85,14 @@ async function check(engine, worker) {
     await p.locator('#searchInput').press('Enter');
     await p.waitForFunction(() => !document.querySelector('#feedSection').hasAttribute('aria-busy'));
     assert.ok(calls.some(([kind, status]) => kind === 'search' && status === 200));
-    for (const [q, expected] of [['directqa','Direct result'],['emptyqa','Catalog after empty'],['reserveqa','Reserve result']]) {
+    for (const [q, expected] of [['directqa','Direct result'],['emptyqa','Catalog emptyqa'],['reserveqa','Catalog reserveqa'],['deniedqa','Catalog deniedqa'],['coolqa','Catalog coolqa']]) {
       await p.locator('#searchInput').fill(q);
       await p.locator('#searchInput').press('Enter');
       await p.getByText(expected,{exact:true}).first().waitFor();
     }
     await p.locator('#feedStatus').filter({hasText:'dự phòng'}).waitFor();
+    assert.ok(externalSearch.includes('deniedqa'));
+    assert.ok(!externalSearch.includes('coolqa'), '403 should temporarily route the next search to D1');
     assert.deepEqual(errors, []);
     console.log(engine.name(), 'public home, legacy redirect and search without activation passed');
   } finally {
