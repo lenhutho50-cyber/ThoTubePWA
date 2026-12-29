@@ -7,7 +7,14 @@ directory = "./.app"
 binding = "ASSETS"
 run_worker_first = true
 
+[vars]
+PUBLIC_ACCESS = "true"
+INVIDIOUS_ORIGINS = "https://yt.chocolatemoo53.com"
+
+[triggers]
+crons = ["*/30 * * * *"]
+
 [[d1_databases]]
-binding = "DB"
-database_name = "thotube-activation-v1"
-database_id = "66f66892-d5cf-41b0-9e32-6754b25d0b85"
+binding = "FEEDS"
+database_name = "thotube-feed-v41"
+database_id = "5f2ab328-4d22-4be3-93fd-e6de5d48bbed"

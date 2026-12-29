@@ -1,0 +1,25 @@
+name: ThoTube weekly browser checks
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 22 * * 6'
+permissions:
+  contents: read
+jobs:
+  mobile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - run: npm install --no-save --ignore-scripts playwright@1.66.0
+      - run: npx --no-install playwright install --with-deps chromium webkit
+      - run: node activation/prepare.mjs
+      - run: node --test tests/*.test.*
+      - run: node tests/activation-browser.cjs
+      - run: node tests/smoke.cjs
+      - run: node tests/iphone.cjs

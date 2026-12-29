@@ -129,8 +129,8 @@ function buildFeedQuery(params) {
   return { action, target: path + '?' + query };
 }
 
-async function boundedFeedJson(upstream) {
-  if (!upstream.ok || !/^application\/(?:[\w.+-]+\+)?json\b/i.test(upstream.headers.get('content-type') || '')
+async function boundedFeedJson(upstream, xml = false) {
+  if (!upstream.ok || !xml && !/^application\/(?:[\w.+-]+\+)?json\b/i.test(upstream.headers.get('content-type') || '')
       || Number(upstream.headers.get('content-length')) > FEED_MAX_BYTES || !upstream.body) {
     await upstream.body?.cancel();
     throw new Error('Invalid upstream response');
@@ -151,7 +151,7 @@ async function boundedFeedJson(upstream) {
       pieces.push(decoder.decode(chunk.value, { stream: true }));
     }
     pieces.push(decoder.decode());
-    return JSON.parse(pieces.join(''));
+    return xml ? pieces.join('') : JSON.parse(pieces.join(''));
   } finally {
     reader.releaseLock();
   }
@@ -197,7 +197,7 @@ function extractHandle(item) {
 
 function feedVideoMetadata(item) {
   if (!item || typeof item.videoId !== 'string' || !/^[\w-]{11}$/.test(item.videoId)
-      || typeof item.title !== 'string') return null;
+      || typeof item.title !== 'string' || !item.title.trim()) return null;
   const result = {};
   for (const key of ['videoId', 'title', 'author', 'publishedText', 'viewText', 'viewCountText']) {
     if (typeof item[key] === 'string') result[key] = item[key].slice(0, key === 'title' ? 500 : 200);
@@ -221,6 +221,107 @@ function feedVideoMetadata(item) {
   return result;
 }
 
+// Only scheduled public queries go to D1. No user queries, cookies or API keys.
+const channels = ['UCWEYgC77_ZlbDxStQyzOwfA','UCXmAsrwLhR2io0YS6xcD54A',
+  'UCPxDmJBnF04qaN_Jt5Qew_g','UCkna2OcuN1E6u5I8GVtdkOw','UCQ4JPrrur8XOuxNugXmc39g'];
+const topics = ['karaoke beat chuẩn','nhạc trẻ mới nhất','bolero trữ tình'];
+function normalizeText(text) {
+  return text.normalize('NFD').toLowerCase().replace(/đ/g,'d').replace(/\p{M}/gu,'')
+    .replace(/[^\p{L}\p{N}]+/gu,' ').trim();
+}
+async function requestSource(origin, query, ms) {
+  const data = await boundedFeedJson(await fetch(new URL(query.target, origin), {
+    headers: {Accept:'application/json'}, signal:AbortSignal.timeout(ms), redirect:'error'
+  }));
+  if (query.action === 'video') {
+    const item = feedVideoMetadata(data);
+    return item && query.target.startsWith('/api/v1/videos/' + item.videoId + '?') ? item : null;
+  }
+  if (!Array.isArray(data)) return null;
+  const items = data.slice(0,100).map(feedVideoMetadata).filter(Boolean);
+  return items.length || (!data.length && query.action === 'search') ? items : null;
+}
+
+async function channelItems(channel) {
+  const response = await fetch('https://www.youtube.com/feeds/videos.xml?channel_id=' + channel,
+    {redirect:'error',signal:AbortSignal.timeout(4500)});
+  const xml = await boundedFeedJson(response, true);
+  const read = (src, tag) => (src.split('<'+tag+'>')[1]?.split('</'+tag+'>')[0] || '')
+    .replace(/&quot;/g,'"').replace(/&apos;/g,"'").replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&amp;/g,'&');
+  return xml.split('<entry>').slice(1,16).map(entry => feedVideoMetadata({
+    videoId: read(entry,'yt:videoId'),title:read(entry,'title'),author:read(entry,'name'),
+    authorId:channel,published:Date.parse(read(entry,'published'))
+  })).filter(Boolean);
+}
+
+async function saveState(db, name, data) {
+  return db.prepare('INSERT OR REPLACE INTO feed_state(name,body,updated) VALUES (?,?,?)')
+    .bind(name,JSON.stringify(data),Date.now()).run();
+}
+async function readState(db, key) {
+  if (!db) return null;
+  const row = await db.prepare('SELECT body,updated FROM feed_state WHERE name=?').bind(key).first();
+  return row ? {updated:row.updated,data:JSON.parse(row.body)} : null;
+}
+
+export async function checkFeeds(env) {
+  const db = env.FEEDS;
+  const origins = feedOrigins(env.INVIDIOUS_ORIGINS || DEFAULT_FEED_ORIGIN);
+  const checks = {};
+  const probes = ['action=trending',...topics.map(q=>'action=search&q='+encodeURIComponent(q))];
+  const batches = await Promise.all(probes.map(async (params, i) => {
+    const query = buildFeedQuery(new URLSearchParams(params));
+    for (const origin of origins) {
+      try {
+        const list = await requestSource(origin,query,4500);
+        if (!list?.length) continue;
+        checks[i] = origin;
+        return list.slice(0,30);
+      } catch {}
+    }
+    return [];
+  }));
+  const feeds = await Promise.all(channels.map(id=>channelItems(id).catch(()=>[])));
+  const id = batches.flat()[0]?.videoId;
+  let video = false;
+  if (id) {
+    const query = buildFeedQuery(new URLSearchParams({action:'video',id}));
+    for (const origin of origins) {
+      try { if (await requestSource(origin,query,4000)) { video = true; break; } } catch {}
+    }
+  }
+  const status = {home:!!checks[0], search:!!checks[1], video, channels:feeds.filter(x=>x.length).length};
+  // Preserve each last good dataset independently when a provider is down.
+  for (const [name,list] of [['api',batches.flat()],['rss',feeds.flat()]]) {
+    const clean = list.filter(v=>!v.isLive).map(({videoId,title,author,published,lengthSeconds,isShort}) =>
+      ({videoId,title,author,published,lengthSeconds,isShort}));
+    if (clean.length) await saveState(db,name,clean);
+  }
+  await saveState(db,'health',status);
+  return status;
+}
+
+async function backup(env, url, query) {
+  if (!env.FEEDS || url.searchParams.get('features') === 'live') return null;
+  const lists = await Promise.all(['api','rss'].map(key => readState(env.FEEDS,key)));
+  const pool = new Map();
+  for (const row of lists) {
+    if (!row || Date.now()-row.updated > 7*86400000) continue;
+    for (const v of row.data) if (!pool.has(v.videoId)) pool.set(v.videoId,v);
+  }
+  const all = [...pool.values()];
+  if (!all.length) return null;
+  if (query.action === 'video') return pool.get(url.searchParams.get('id')) || null;
+  if (query.action === 'trending') return all.slice(0,70);
+  const words = normalizeText(url.searchParams.get('q')).split(' ').filter(Boolean);
+  if (!words.length) return [];
+  return all.filter(v => {
+    const text = normalizeText(v.title+' '+v.author);
+    return words.every(word=>text.includes(word));
+  }).slice(0,60);
+}
+
+const slowUntil = new Map();
 async function handleFeedProxy(url, env, ctx) {
   if (url.search.length > 1600 || url.searchParams.has('upstream')) {
     return Response.json({ error: 'Invalid request' }, { status: 400, headers: { 'cache-control': 'no-store' } });
@@ -231,7 +332,7 @@ async function handleFeedProxy(url, env, ctx) {
   }
   const cache = globalThis.caches?.default;
   const origins = feedOrigins(env.INVIDIOUS_ORIGINS || DEFAULT_FEED_ORIGIN);
-  const cacheUrl = new URL('/cache/v5' + query.target, url.origin);
+  const cacheUrl = new URL('/cache/v41' + query.target, url.origin);
   cacheUrl.searchParams.set('sources', origins.join(','));
   const cacheKey = new Request(cacheUrl);
   const hit = await cache?.match(cacheKey).catch(() => null);
@@ -239,32 +340,32 @@ async function handleFeedProxy(url, env, ctx) {
 
   const deadline = Date.now() + FEED_TIMEOUT_MS;
   let payload = null;
-  for (const origin of origins) {
+  let fallback = false;
+  for (const [index,origin] of origins.entries()) {
+    const key = origin + query.action;
+    if ((slowUntil.get(key) || 0) > Date.now()) continue;
     const remaining = deadline - Date.now();
     if (remaining <= 0) break;
     try {
-      const upstream = await fetch(new URL(query.target, origin), {
-        headers: { Accept: 'application/json' },
-        signal: AbortSignal.timeout(Math.min(3500, remaining)),
-        redirect: 'error'
-      });
-      const data = await boundedFeedJson(upstream);
-      if (query.action === 'video') {
-        const item = feedVideoMetadata(data);
-        if (item) { payload = item; break; }
-      } else if (Array.isArray(data)) {
-        // Visible cards request missing details separately via the cached video endpoint.
-        payload = data.slice(0, 100).map(feedVideoMetadata).filter(Boolean);
-        break;
-      }
-    } catch (_) {}
+      payload = await requestSource(origin,query,Math.floor(remaining / (origins.length-index)));
+      if (payload) { slowUntil.delete(key); break; }
+    } catch {}
+    if (query.action !== 'video') slowUntil.set(key,Date.now()+30000);
+  }
+  if (!payload || (Array.isArray(payload) && !payload.length)) {
+    const saved = await backup(env,url,query).catch(()=>null);
+    if (saved && (!payload || saved.length)) {
+      payload = saved;
+      fallback = true;
+    }
   }
   if (!payload) {
     return Response.json({ error: 'Video source unavailable' }, { status: 502, headers: { 'cache-control': 'no-store' } });
   }
   const result = Response.json(payload, {
     headers: {
-      'cache-control': 'public, max-age=' + (query.action === 'video' ? 180 : query.action === 'trending' ? 120 : 60),
+      'x-thotube-source': fallback ? 'catalog' : 'online',
+      'cache-control': 'public, max-age=' + (fallback ? 30 : query.action === 'video' ? 180 : query.action === 'trending' ? 120 : 60),
       'x-content-type-options': 'nosniff'
     }
   });
@@ -273,15 +374,25 @@ async function handleFeedProxy(url, env, ctx) {
 }
 
 export default {
+  async scheduled(event, env) {
+    await checkFeeds(env);
+  },
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
     try {
+      const open = env.PUBLIC_ACCESS === 'true';
+      if (open && url.pathname === '/activate') return redirect('/');
       if (url.pathname === '/activate' && request.method === 'POST') return await redeem(request, env, url);
       if (!['GET', 'HEAD'].includes(request.method)) return reply('Method not allowed', { status: 405 });
       if (PUBLIC_FILES.has(url.pathname)) return await env.ASSETS.fetch(request);
-      const active = await authorized(request, env.DB);
+      if (open && url.pathname === '/api/health') {
+        const row = await readState(env.FEEDS,'health');
+        return Response.json({version:'4.1.0',checkedAt:row?.updated ?? null,...row?.data},
+          {headers:{'Cache-Control':'public, max-age=60'}});
+      }
+      const active = open || await authorized(request, env.DB);
       if (url.pathname === '/session') return reply(null, {
-        status: active ? 204 : 401, headers: { 'X-ThoTube-Version': '4.0.0' }
+        status: active ? 204 : 401, headers: { 'X-ThoTube-Version': '4.1.0' }
       });
       if (url.pathname === '/activate') return active ? redirect('/') : activationPage();
       if (!active) {
@@ -293,7 +404,7 @@ export default {
       if (url.pathname === '/api/feed') return await handleFeedProxy(url, env, ctx);
       return privateAsset(await env.ASSETS.fetch(request));
     } catch (_) {
-      return activationPage(messages.unavailable, 503);
+      return reply('Tạm thời không khả dụng', {status:503});
     }
   }
 };

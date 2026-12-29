@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = '4.0.0';
+  const APP_VERSION = '4.1.0';
   const activatedBuild = !!document.querySelector('script[src="/session-guard.js"]');
   const VIDEO_ID = /^[A-Za-z0-9_-]{11}$/;
   const API_CACHE_MS = 120_000;
@@ -421,12 +421,10 @@
     const timer = setTimeout(() => controller.abort(new DOMException('Timeout', 'TimeoutError')), timeoutMs);
     try {
       const res = await fetch(url, { signal: controller.signal, credentials: 'same-origin' });
-      if (new URL(url, location.href).origin === location.origin && [401, 403].includes(res.status)) {
-        window.dispatchEvent(new Event('thotube:session-expired'));
-        throw new DOMException('Phiên đã hết hạn', 'NotAllowedError');
-      }
       if (!res.ok || Number(res.headers.get('content-length')) > 2_000_000) throw new Error('Invalid response: ' + res.status);
-      return await res.json();
+      const data = await res.json();
+      if (Array.isArray(data) && res.headers.get('x-thotube-source') === 'catalog') data.catalog = true;
+      return data;
     } catch (error) {
       if (controller.signal.aborted) throw controller.signal.reason;
       throw error;
@@ -441,14 +439,14 @@
     const key = state.workerUrl + '|' + query;
     const cached = apiCache.get(key);
     if (signal?.aborted) throw signal.reason;
-    if (cached && Date.now() - cached.time < API_CACHE_MS) return cached.items;
+    if (cached && Date.now() - cached.time < (cached.items.catalog ? 30000 : API_CACHE_MS)) return cached.items;
 
     if (navigator.onLine === false) {
       if (cached) return cached.items;
       throw new Error('Offline');
     }
     const endpoint = '/api/v1/' + action + '?' + new URLSearchParams({ region: 'VN', hl: 'vi', ...params });
-    const sameOriginApi = !state.workerUrl && location.protocol === 'https:' && (activatedBuild || location.hostname.endsWith('.workers.dev'))
+    const sameOriginApi = location.protocol === 'https:' && (activatedBuild || location.hostname.endsWith('.workers.dev'))
       ? new URL('/api/feed?' + query, location.origin)
       : null;
     const worker = state.workerUrl && new URL(state.workerUrl);
@@ -460,16 +458,17 @@
       attempted.add(url);
       const isPrimary = url === worker?.href || url === sameOriginApi?.href;
       const items = await fetchJsonWithTimeout(url, Math.min(isPrimary ? 4500 : 2900, deadline - Date.now()), signal);
-      if (!Array.isArray(items)) throw new Error('Danh sách không hợp lệ');
+      if (!Array.isArray(items) || (items.length && !items.some(item => VIDEO_ID.test(item?.videoId) && item?.title))) throw new Error('Danh sách không hợp lệ');
       return items;
     }
     function save(items) {
       if (apiCache.size >= 40) apiCache.delete(apiCache.keys().next().value);
       const limited = items.slice(0, 100);
+      if (items.catalog) limited.catalog = true;
       apiCache.set(key, { time: Date.now(), items: limited });
       return limited;
     }
-    for (const url of [sameOriginApi?.href, worker?.href, ...state.apiInstances.map((host) => new URL(endpoint, host).href)].filter(Boolean).slice(0, 4)) {
+    for (const url of [worker?.href, sameOriginApi?.href, ...state.apiInstances.map((host) => new URL(endpoint, host).href)].filter(Boolean).slice(0, 4)) {
       try { return save(await trySource(url)); } catch (error) { if (signal?.aborted || error.name === 'NotAllowedError') throw error; }
     }
     if (cached) return cached.items;
@@ -998,7 +997,7 @@
 
       // Supplement Home / Music when upstream trending lacks verified VODs (e.g. returns 0s/live clips).
       if (category === 'home') {
-        if (validVodCount < 8) {
+        if (!raw.catalog && validVodCount < 8) {
           const extraQueries = [
             ['mv', 'search', { q: 'mv ca nhạc việt nam mới nhất' }],
             ['ent', 'search', { q: 'chương trình giải trí hài việt nam' }],
@@ -1020,7 +1019,7 @@
         if (vodCount < 2) {
           pool.push(...FALLBACK_FEED.filter((it) => !it.isLive));
         }
-      } else if (category === 'music' && validVodCount < 6) {
+      } else if (!raw.catalog && category === 'music' && validVodCount < 6) {
         const extraQueries = [
           ['mv', 'search', { q: 'mv ca nhạc việt nam hay nhất' }],
           ['acoustic', 'search', { q: 'nhạc trẻ acoustic việt nam' }]
@@ -1032,6 +1031,7 @@
       }
 
       const items = allocateSmartFeed(pool, category, readLocalWatchPrefs());
+      if (raw.catalog) items.forEach(it => { it.catalog = true; });
       if (signal.aborted) return;
       // Keep cards under the user's finger stable while slow supplemental sources finish.
       if (preview && state.feedItems === preview && (!cached || els.mainContent.scrollTop > 0)) {
@@ -1040,7 +1040,8 @@
         renderVideoFeed();
         return;
       }
-      if (items.length) return finishFeed(signal, items);
+      if (items.length) return finishFeed(signal, items,
+        raw.catalog ? 'Nguồn chính tạm gián đoạn. Đang dùng danh sách dự phòng.' : '', !!raw.catalog);
     } catch (_) {
       if (signal.aborted) return;
     }
@@ -1207,7 +1208,11 @@
     try {
       const raw = await apiGet('search', { q }, signal);
       const items = dedupeItems(raw.map(normalizeItem));
+      if (raw.catalog) items.forEach(it => { it.catalog = true; });
       if (items.length) saveSearchHistory(q, items[0].videoId);
+      if (raw.catalog) return finishFeed(signal, items, items.length
+        ? 'Kết quả từ kho dự phòng. Bạn cũng có thể dán liên kết YouTube.'
+        : 'Kho dự phòng chưa có bài này. Thử dán liên kết YouTube hoặc tìm lại sau.', true);
       finishFeed(signal, items, items.length ? '' : 'Không tìm thấy kết quả cho “' + q + '”.');
     } catch (_) {
       finishFeed(signal, [], 'Tạm chưa tải được tìm kiếm. Bạn vẫn có thể dán link YouTube.', true);
@@ -1576,7 +1581,7 @@
 
       fragment.append(card);
       card._thoItem = item;
-      if (metaObserver && (!item.viewCount || (!item.publishedText && !item.isLive) || !item.authorAvatar)) {
+      if (!item.catalog && metaObserver && (!item.viewCount || (!item.publishedText && !item.isLive) || !item.authorAvatar)) {
         metaObserver.observe(card);
       }
       renderedCount += 1;
@@ -2367,7 +2372,8 @@
       const list = await apiGet('search', { q }, signal);
       if (signal.aborted) return;
       const items = dedupeItems((Array.isArray(list) ? list : []).map(normalizeItem).filter(Boolean)).slice(0, 12);
-      els.dualResults.textContent = items.length ? '' : 'Không có kết quả. Thử tên bài khác.';
+      els.dualResults.textContent = list.catalog ? 'Nguồn dự phòng · Kết quả có thể hạn chế.' :
+        items.length ? '' : 'Không có kết quả. Thử tên bài khác.';
       items.forEach((it) => {
         const row = document.createElement('div');
         row.className = 'dual-item';

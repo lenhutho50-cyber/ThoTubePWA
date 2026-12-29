@@ -1,3 +1,15 @@
+# Tho Tube 4.1 · Truy cập công khai
+
+Bản hiện tại dùng PUBLIC_ACCESS=true. /activate chuyển về trang chủ, /session thông báo phiên bản cho cả ứng dụng đã cài. Worker công khai chỉ có binding FEEDS cho thotube-feed-v41. Trang quản trị và dữ liệu 20 mã được giữ riêng, không tham gia cấp quyền cho 4.1.
+
+Cloudflare chạy checkFeeds mỗi 30 phút UTC. /api/health hiển thị lần chạy gần nhất, kết quả kiểm tra Trang chủ, tìm kiếm, chi tiết video và số kênh RSS hoạt động. Nếu checkedAt cũ hơn một giờ hãy kiểm tra Cron Triggers. Mỗi yêu cầu tự kiểm tra dữ liệu nhận được, thử lần lượt các nguồn HTTPS trong INVIDIOUS_ORIGINS rồi tra danh mục dự phòng tối đa bảy ngày. Không lưu truy vấn người dùng vào D1. Kho này chỉ có thông tin video công khai, không bảo đảm đủ kết quả hay phát được video. Không dùng bản ghi cũ cho livestream.
+
+Khi cài mới, tạo bảng feed_state theo feed-schema.sql trong DB riêng. Chạy node activation/prepare.mjs rồi triển khai với activation/wrangler.toml. Giữ nguyên URL. Có thể khôi phục phiên bản Worker trước trong Cloudflare khi gặp lỗi, lưu ý bản 3.4.0 yêu cầu mã cũ.
+
+## Tài liệu lưu trữ cho chế độ kích hoạt trước 4.1
+
+Các bước tạo và đặt lại mã bên dưới chỉ dành cho hệ thống cũ. Không áp dụng với cấu hình Worker 4.1.
+
 # Tho Tube — Quản lý kích hoạt
 
 Cloudflare Worker kiểm tra cookie phiên trước khi cung cấp nội dung ứng dụng. D1 lưu mã và mã thông báo phiên dưới dạng SHA-256. Một mã chỉ cấp một phiên kích hoạt. Quyền dựa vào cookie của phiên PWA/trình duyệt. Safari không cung cấp mã nhận diện phần cứng cho PWA. Nếu người dùng xóa dữ liệu hoặc đổi máy, đặt lại ô của họ rồi gửi mã thay thế. App yêu cầu kết nối mạng để xác minh phiên.
@@ -44,7 +56,7 @@ Giữ tệp mã riêng và để bên ngoài repository. Chỉ chạy lệnh tr�
 
 Các bản phát hành cửa vào GitHub Pages chỉ đóng gói trang chuyển tiếp và Service Worker thay thế. Khi mở link cũ, người dùng tới tên miền Worker. Nếu đã thêm icon từ bản công khai, nên thêm lại từ tên miền Worker trước khi dùng mã. Danh sách phát và thiết lập đã lưu trên tên miền cũ thuộc vùng lưu trữ riêng của trình duyệt.
 
-## Kiểm tra bản 4.0.0
+## Kiểm tra
 
 Chạy từ thư mục gốc với Node.js 24, OpenSSL, Playwright, Chromium và WebKit. Nếu dùng Chromium cài sẵn, đặt biến CHROMIUM_PATH trỏ đến tệp thực thi.
 
