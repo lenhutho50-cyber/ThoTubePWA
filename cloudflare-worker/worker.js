@@ -160,7 +160,7 @@ async function fetchMetadata(origins, query) {
       const upstream = await fetch(new URL(query.target, origin), {
         headers: { Accept: 'application/json' },
         signal: AbortSignal.timeout(Math.min(1900, remaining)),
-        redirect: 'error'
+        redirect: 'manual'
       });
       const data = await boundedJson(upstream);
       if (query.action === 'video') {

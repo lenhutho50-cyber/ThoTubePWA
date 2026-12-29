@@ -14,7 +14,7 @@ test('4.1 public app and legacy links work without a code DB', async () => {
   }
   const version=await call('/session');
   assert.equal(version.status,204);
-  assert.equal(version.headers.get('x-thotube-version'),'4.1.1');
+  assert.equal(version.headers.get('x-thotube-version'),'4.1.2');
   assert.equal((await call('/api/feed?action=search&upstream=https://untrusted.example')).status,400);
 });
 
@@ -48,4 +48,83 @@ test('scheduled probes preserve last good data, switch sources and expire stale 
   assert.equal((await call('/api/feed?action=search&q=live&features=live')).status,502);
   for(const row of rows.values())row.updated=0;
   assert.equal((await call('/api/feed?action=trending')).status,502);
+});
+
+test('partial provider outage keeps prior groups, tracks late jobs and recovers', async t => {
+  const rows = new Map();
+  const env = {PUBLIC_ACCESS:'true',INVIDIOUS_ORIGINS:'https://test-source.example',
+    FEEDS:{prepare:()=>({bind:(name,body,updated)=>({
+      run:()=>rows.set(name,{body,updated}),first:()=>rows.get(name)
+    })})}};
+  const read=async path=>(await worker.fetch(new Request('https://app.example'+path),env)).json();
+  const originalFetch=globalThis.fetch, originalNow=Date.now;
+  t.after(()=>{globalThis.fetch=originalFetch;Date.now=originalNow;});
+  const interval=1800000;
+  let now=1800000000000, bad=false;
+  Date.now=()=>now;
+  globalThis.fetch=async input=>{
+    const u=new URL(input);
+    const rss=u.hostname==='www.youtube.com';
+    if (bad && (rss || u.searchParams.has('q'))) return new Response(null,{status:503});
+    if (rss) return new Response('<entry><yt:videoId>12345678901</yt:videoId><title>RSS</title></entry>');
+    const search=u.searchParams.has('q');
+    const item={videoId:search?'search00001':'home0000001',title:search?'Song':'Home'};
+    return Response.json(u.pathname.includes('/videos/')?item:[item]);
+  };
+  const tick=()=>worker.scheduled({scheduledTime:now},env);
+  const health=()=>read('/api/health');
+  assert.equal((await health()).scheduler,'unverified');
+  await tick();
+  const first=now;
+  now+=interval;
+  bad=true;
+  await tick();
+  await tick();
+  let h=await health();
+  assert.equal(h.recordedRuns,2);
+  assert.equal(h.scheduler,'on-time');
+  assert.equal(h.failures.search1,503);
+  assert.equal(h.available,3);
+  const result=await read('/api/feed?action=search&q=song');
+  assert.equal(result[0].title,'Song');
+  assert.ok(!('savedAt' in result[0]));
+  now+=interval*2;
+  assert.equal((await health()).scheduler,'late');
+  await tick();
+  assert.equal((await health()).missedIntervals,1);
+  now=first+7*86400000+1;
+  await tick();
+  assert.equal((await health()).available,1);
+  bad=false;
+  now+=interval;
+  await tick();
+  h=await health();
+  assert.equal(h.available,3);
+  assert.equal(h.searches,3);
+  assert.equal(h.channels,5);
+  assert.deepEqual(h.failures,{});
+});
+
+test('manual redirects are refused and a failed primary is retried after cooldown',async t=>{
+  const original=globalThis.fetch, clock=Date.now;
+  t.after(()=>{globalThis.fetch=original; Date.now=clock;});
+  let now=clock();
+  Date.now=()=>now;
+  const env={PUBLIC_ACCESS:'true',INVIDIOUS_ORIGINS:'https://one.example,https://two.example'};
+  const calls=[];
+  let down=true;
+  globalThis.fetch=async (input,opts)=>{
+    const host=new URL(input).hostname;
+    calls.push([host,opts.redirect]);
+    if(host==='one.example' && down) return Response.redirect('https://untrusted.example/anything',302);
+    return Response.json([{videoId:'aaaaaaaaaaa', title:host}]);
+  };
+  const get=async()=> (await (await worker.fetch(new Request('https://app.example/api/feed?action=trending'),env)).json())[0].title;
+  assert.equal(await get(),'two.example');
+  assert.deepEqual(calls,[['one.example','manual'],['two.example','manual']]);
+  down=false;
+  assert.equal(await get(),'two.example');
+  now+=31000;
+  assert.equal(await get(),'one.example');
+  assert.equal(calls.length,4);
 });

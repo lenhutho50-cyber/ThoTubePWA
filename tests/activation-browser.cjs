@@ -33,9 +33,9 @@ async function check(engine, worker) {
     }, async (req, res) => {
       try {
         const url = new URL(req.url, base);
-        if (['directqa','reserveqa'].includes(url.searchParams.get('q'))) {
+        if (['directqa','reserveqa','emptyqa'].includes(url.searchParams.get('q'))) {
           res.writeHead(200, {'Content-Type':'application/json','X-ThoTube-Source':'catalog'})
-            .end(JSON.stringify([{videoId:'reservetest',title:'Reserve result'}]));
+            .end(JSON.stringify([{videoId:'reservetest',title:url.searchParams.get('q') === 'emptyqa' ? 'Catalog after empty' : 'Reserve result'}]));
           return;
         }
         const result = await worker.fetch(new Request(url, { headers:req.headers }), env);
@@ -50,6 +50,8 @@ async function check(engine, worker) {
       if (u.hostname === 'yt.chocolatemoo53.com') {
         if (u.searchParams.get('q') === 'directqa') return route.fulfill({
           headers:{'Access-Control-Allow-Origin':'*'},json:[{videoId:'directvideo',title:'Direct result'}]});
+        if (u.searchParams.get('q') === 'emptyqa') return route.fulfill({
+          headers:{'Access-Control-Allow-Origin':'*'},json:[]});
         if (u.searchParams.get('q') === 'reserveqa' || u.pathname.includes('/videos/directvideo')) return route.abort();
       }
       if (route.request().resourceType() === 'fetch') errors.push('Unexpected external fetch');
@@ -66,7 +68,7 @@ async function check(engine, worker) {
     await p.locator('#searchInput').press('Enter');
     await p.waitForFunction(() => !document.querySelector('#feedSection').hasAttribute('aria-busy'));
     assert.ok(calls.some(([kind, status]) => kind === 'search' && status === 200));
-    for (const [q, expected] of [['directqa','Direct result'],['reserveqa','Reserve result']]) {
+    for (const [q, expected] of [['directqa','Direct result'],['emptyqa','Catalog after empty'],['reserveqa','Reserve result']]) {
       await p.locator('#searchInput').fill(q);
       await p.locator('#searchInput').press('Enter');
       await p.getByText(expected,{exact:true}).first().waitFor();

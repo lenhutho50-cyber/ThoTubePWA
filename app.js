@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = '4.1.1';
+  const APP_VERSION = '4.1.2';
   const activatedBuild = !!document.querySelector('script[src="/session-guard.js"]');
   const VIDEO_ID = /^[A-Za-z0-9_-]{11}$/;
   const API_CACHE_MS = 120_000;
@@ -472,20 +472,23 @@
     }
     const direct = state.apiInstances.map(host => new URL(endpoint,host).href);
     const routes = directUntil > Date.now() ? [...direct,sameOriginApi?.href] : [sameOriginApi?.href,...direct];
-    let reserve = null;
+    let reserve = null, empty = null;
     for (const url of [worker?.href,...routes].filter(Boolean).slice(0,4)) {
       try {
         const items = await trySource(url);
         if (items.catalog) { reserve = items; continue; }
+        // A reachable but empty direct API can mask a useful fallback.
+        if (!items.length) { empty = items; continue; }
         if (direct.includes(url) && sameOriginApi) directUntil = Date.now() + 300000;
         if (url === sameOriginApi?.href) directUntil = 0;
-        if (!items.length && reserve?.length) continue;
         return save(items);
       } catch (error) {
         if (signal?.aborted) throw error;
         if (direct.includes(url)) directUntil = 0;
       }
     }
+    if (reserve?.length) return save(reserve);
+    if (empty) return save(empty);
     if (reserve) return save(reserve);
     if (cached) return cached.items;
     try {

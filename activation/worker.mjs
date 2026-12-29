@@ -133,7 +133,7 @@ async function boundedFeedJson(upstream, xml = false) {
   if (!upstream.ok || !xml && !/^application\/(?:[\w.+-]+\+)?json\b/i.test(upstream.headers.get('content-type') || '')
       || Number(upstream.headers.get('content-length')) > FEED_MAX_BYTES || !upstream.body) {
     await upstream.body?.cancel();
-    throw new Error('Invalid upstream response');
+    throw Object.assign(new Error('Invalid upstream response'), {httpStatus:upstream.ok ? null : upstream.status});
   }
   const reader = upstream.body.getReader();
   const decoder = new TextDecoder();
@@ -231,7 +231,7 @@ function normalizeText(text) {
 }
 async function requestSource(origin, query, ms) {
   const data = await boundedFeedJson(await fetch(new URL(query.target, origin), {
-    headers: {Accept:'application/json'}, signal:AbortSignal.timeout(ms), redirect:'error'
+    headers: {Accept:'application/json'}, signal:AbortSignal.timeout(ms), redirect:'manual'
   }));
   if (query.action === 'video') {
     const item = feedVideoMetadata(data);
@@ -244,7 +244,7 @@ async function requestSource(origin, query, ms) {
 
 async function channelItems(channel) {
   const response = await fetch('https://www.youtube.com/feeds/videos.xml?channel_id=' + channel,
-    {redirect:'error',signal:AbortSignal.timeout(4500)});
+    {redirect:'manual',signal:AbortSignal.timeout(4500)});
   const xml = await boundedFeedJson(response, true);
   const read = (src, tag) => (src.split('<'+tag+'>')[1]?.split('</'+tag+'>')[0] || '')
     .replace(/&quot;/g,'"').replace(/&apos;/g,"'").replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&amp;/g,'&');
@@ -264,41 +264,97 @@ async function readState(db, key) {
   return row ? {updated:row.updated,data:JSON.parse(row.body)} : null;
 }
 
-export async function checkFeeds(env) {
+const RETAIN_MS = 7 * 86400000;
+const INTERVAL = 30 * 60000;
+
+// Rows from 4.1.1 did not record groups. Retain these during a partial
+// migration, but never advance their original expiry when other probes work.
+function usable(row, now) {
+  if (!Array.isArray(row?.data) || now - row.updated >= RETAIN_MS) return [];
+  return row.data.filter(v => v && !v.isLive && now - (v.savedAt ?? row.updated) < RETAIN_MS);
+}
+
+async function refreshPool(db, key, groups, previous, now) {
+  const fresh = [];
+  const replaced = new Set();
+  for (const [bucket,list] of groups) {
+    for (const v of list) {
+      if (v.isLive) continue;
+      const {videoId,title,author,published,lengthSeconds,isShort} = v;
+      fresh.push({videoId,title,author,published,lengthSeconds,isShort,bucket,savedAt:now});
+      replaced.add(bucket);
+    }
+  }
+  const old = usable(previous,now);
+  if (!fresh.length) return old;
+  for (const v of old) {
+    if (v.bucket ? replaced.has(v.bucket) : replaced.size === groups.length) continue;
+    fresh.push({...v,savedAt:v.savedAt ?? previous.updated});
+  }
+  await saveState(db,key,fresh);
+  return fresh;
+}
+
+function probeError(error) {
+  return error?.name === 'TimeoutError' ? 'timeout' : error?.httpStatus || 'invalid-or-unreachable';
+}
+
+export async function checkFeeds(env, scheduledTime = null) {
   const db = env.FEEDS;
   const origins = feedOrigins(env.INVIDIOUS_ORIGINS || DEFAULT_FEED_ORIGIN);
-  const checks = {};
-  const probes = ['action=trending',...topics.map(q=>'action=search&q='+encodeURIComponent(q))];
-  const batches = await Promise.all(probes.map(async (params, i) => {
+  const [priorApi,priorRss,priorHealth] = await Promise.all(
+    ['api','rss','health'].map(name => readState(db,name)));
+  const failures = {};
+  async function probe(params, name) {
     const query = buildFeedQuery(new URLSearchParams(params));
     for (const origin of origins) {
       try {
-        const list = await requestSource(origin,query,4500);
-        if (!list?.length) continue;
-        checks[i] = origin;
-        return list.slice(0,30);
-      } catch {}
+        const result = await requestSource(origin,query,4500);
+        if (query.action === 'video' ? result : result?.length) {
+          delete failures[name];
+          return result;
+        }
+        failures[name] = 'no-valid-items';
+      } catch (e) { failures[name] = probeError(e); }
     }
-    return [];
+    return null;
+  }
+  const queries = ['action=trending', ...topics.map(q=>'action=search&q='+encodeURIComponent(q))];
+  const batches = await Promise.all(queries.map(async (params,i) =>
+    (await probe(params,i ? 'search'+i : 'home'))?.slice(0,30) || []));
+  const feeds = await Promise.all(channels.map(async (id,i) => {
+    try {
+      const list = await channelItems(id);
+      if (!list.length) failures['rss'+i] = 'no-valid-items';
+      return list;
+    } catch(e) { failures['rss'+i] = probeError(e); return []; }
   }));
-  const feeds = await Promise.all(channels.map(id=>channelItems(id).catch(()=>[])));
-  const id = batches.flat()[0]?.videoId;
-  let video = false;
-  if (id) {
-    const query = buildFeedQuery(new URLSearchParams({action:'video',id}));
-    for (const origin of origins) {
-      try { if (await requestSource(origin,query,4000)) { video = true; break; } } catch {}
-    }
-  }
-  const status = {home:!!checks[0], search:!!checks[1], video, channels:feeds.filter(x=>x.length).length};
-  // Preserve each last good dataset independently when a provider is down.
-  for (const [name,list] of [['api',batches.flat()],['rss',feeds.flat()]]) {
-    const clean = list.filter(v=>!v.isLive).map(({videoId,title,author,published,lengthSeconds,isShort}) =>
-      ({videoId,title,author,published,lengthSeconds,isShort}));
-    if (clean.length) await saveState(db,name,clean);
-  }
+  const id = batches.flat()[0]?.videoId || feeds.flat()[0]?.videoId ||
+    usable(priorApi,Date.now())[0]?.videoId || usable(priorRss,Date.now())[0]?.videoId;
+  const video = id ? !!await probe('action=video&id='+id,'video') : null;
+  const now = Date.now();
+  const api = await refreshPool(db,'api',batches.map((list,i)=>[queries[i],list]),priorApi,now);
+  const rss = await refreshPool(db,'rss',feeds.map((list,i)=>[channels[i],list]),priorRss,now);
+  const searches = batches.slice(1).filter(list=>list.length).length;
+  const summary = {scheduledTime,checkedAt:now,home:!!batches[0].length,search:searches>0,
+    searches,video,channels:feeds.filter(list=>list.length).length,
+    available:new Set([...api,...rss].map(v=>v.videoId)).size};
+  const runs = priorHealth?.data?.runs || [];
+  if (Number.isFinite(scheduledTime) && !runs.some(run=>run.scheduledTime===scheduledTime)) runs.push(summary);
+  const status = {...summary,failures,runs:runs.sort((a,b)=>a.scheduledTime-b.scheduledTime).slice(-48)};
   await saveState(db,'health',status);
   return status;
+}
+
+async function healthResponse(db) {
+  const row = await readState(db,'health');
+  const {runs=[],...data} = row?.data || {};
+  const last = runs.at(-1)?.scheduledTime || null;
+  const scheduler = !last ? 'unverified' : Date.now()-last > INTERVAL+10*60000 ? 'late' : 'on-time';
+  return Response.json({version:'4.1.2',checkedAt:row?.updated ?? null,...data,
+    scheduler,lastScheduledAt:last,intervalMinutes:30,recordedRuns:runs.length,
+    missedIntervals:runs.slice(1).reduce((n,r,i)=>n+Math.max(0,Math.round((r.scheduledTime-runs[i].scheduledTime)/INTERVAL)-1),0),
+    recent:runs.slice(-4)}, {headers:{'Cache-Control':'no-store'}});
 }
 
 async function backup(env, url, query) {
@@ -306,8 +362,9 @@ async function backup(env, url, query) {
   const lists = await Promise.all(['api','rss'].map(key => readState(env.FEEDS,key)));
   const pool = new Map();
   for (const row of lists) {
-    if (!row || Date.now()-row.updated > 7*86400000) continue;
-    for (const v of row.data) if (!pool.has(v.videoId)) pool.set(v.videoId,v);
+    for (const {bucket,savedAt,...v} of usable(row,Date.now())) {
+      if (!pool.has(v.videoId)) pool.set(v.videoId,v);
+    }
   }
   const all = [...pool.values()];
   if (!all.length) return null;
@@ -375,7 +432,7 @@ async function handleFeedProxy(url, env, ctx) {
 
 export default {
   async scheduled(event, env) {
-    await checkFeeds(env);
+    await checkFeeds(env,event.scheduledTime);
   },
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
@@ -386,13 +443,11 @@ export default {
       if (!['GET', 'HEAD'].includes(request.method)) return reply('Method not allowed', { status: 405 });
       if (PUBLIC_FILES.has(url.pathname)) return await env.ASSETS.fetch(request);
       if (open && url.pathname === '/api/health') {
-        const row = await readState(env.FEEDS,'health');
-        return Response.json({version:'4.1.1',checkedAt:row?.updated ?? null,...row?.data},
-          {headers:{'Cache-Control':'public, max-age=60'}});
+        return await healthResponse(env.FEEDS);
       }
       const active = open || await authorized(request, env.DB);
       if (url.pathname === '/session') return reply(null, {
-        status: active ? 204 : 401, headers: { 'X-ThoTube-Version': '4.1.1' }
+        status: active ? 204 : 401, headers: { 'X-ThoTube-Version': '4.1.2' }
       });
       if (url.pathname === '/activate') return active ? redirect('/') : activationPage();
       if (!active) {
