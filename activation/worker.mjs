@@ -116,8 +116,8 @@ function buildFeedQuery(params) {
   } else if (action === 'search') {
     const q = (params.get('q') || '').trim();
     if (!q || q.length > 200) return null;
-    query.set('q', q);
     query.set('type', 'video');
+    query.set('q', q);
     const features = params.get('features');
     if (features && features !== 'live') return null;
     if (features) query.set('features', features);
@@ -242,6 +242,34 @@ async function requestSource(origin, query, ms) {
   return items.length || (!data.length && query.action === 'search') ? items : null;
 }
 
+// Only use a verified match. A related video is not a substitute for the requested ID.
+async function alternateDetails(origins, id, deadline) {
+  if (!/^[\w-]{11}$/.test(id)) return null;
+  const search = buildFeedQuery(new URLSearchParams({action:'search',q:id}));
+  for (const origin of origins) {
+    const left = deadline - Date.now();
+    if (left < 200) break;
+    try {
+      const results = await requestSource(origin,search,Math.min(1100,Math.ceil(left * .6)));
+      const exact = results?.find(item => item.videoId === id);
+      if (exact) return {item:exact,source:'search-id'};
+    } catch {}
+  }
+  const ms = deadline - Date.now();
+  if (ms < 100) return null;
+  try {
+    const endpoint = new URL('https://www.youtube.com/oembed');
+    endpoint.searchParams.set('url','https://www.youtube.com/watch?v='+id);
+    endpoint.searchParams.set('format','json');
+    const data = await boundedFeedJson(await fetch(endpoint, {
+      redirect:'manual',signal:AbortSignal.timeout(Math.min(ms,1500))
+    }));
+    if (data?.type !== 'video' || data.provider_name !== 'YouTube') return null;
+    const item = feedVideoMetadata({videoId:id,title:data.title,author:data.author_name});
+    return item ? {item,source:'oembed'} : null;
+  } catch { return null; }
+}
+
 async function channelItems(channel) {
   const response = await fetch('https://www.youtube.com/feeds/videos.xml?channel_id=' + channel,
     {redirect:'manual',signal:AbortSignal.timeout(4500)});
@@ -331,13 +359,16 @@ export async function checkFeeds(env, scheduledTime = null) {
   }));
   const id = batches.flat()[0]?.videoId || feeds.flat()[0]?.videoId ||
     usable(priorApi,Date.now())[0]?.videoId || usable(priorRss,Date.now())[0]?.videoId;
-  const video = id ? !!await probe('action=video&id='+id,'video') : null;
+  const primaryVideo = id ? !!await probe('action=video&id='+id,'video') : null;
+  const alt = id && !primaryVideo ? await alternateDetails(origins,id,Date.now()+2600) : null;
+  const video = id ? primaryVideo || !!alt : null;
+  const videoSource = primaryVideo ? 'online' : alt?.source ?? null;
   const now = Date.now();
   const api = await refreshPool(db,'api',batches.map((list,i)=>[queries[i],list]),priorApi,now);
   const rss = await refreshPool(db,'rss',feeds.map((list,i)=>[channels[i],list]),priorRss,now);
   const searches = batches.slice(1).filter(list=>list.length).length;
   const summary = {scheduledTime,checkedAt:now,home:!!batches[0].length,search:searches>0,
-    searches,video,channels:feeds.filter(list=>list.length).length,
+    searches,video,primaryVideo,videoSource,channels:feeds.filter(list=>list.length).length,
     available:new Set([...api,...rss].map(v=>v.videoId)).size};
   const runs = priorHealth?.data?.runs || [];
   if (Number.isFinite(scheduledTime) && !runs.some(run=>run.scheduledTime===scheduledTime)) runs.push(summary);
@@ -389,7 +420,7 @@ async function handleFeedProxy(url, env, ctx) {
   }
   const cache = globalThis.caches?.default;
   const origins = feedOrigins(env.INVIDIOUS_ORIGINS || DEFAULT_FEED_ORIGIN);
-  const cacheUrl = new URL('/cache/v41' + query.target, url.origin);
+  const cacheUrl = new URL('/cache/v416' + query.target, url.origin);
   cacheUrl.searchParams.set('sources', origins.join(','));
   const cacheKey = new Request(cacheUrl);
   const hit = await cache?.match(cacheKey).catch(() => null);
@@ -397,23 +428,44 @@ async function handleFeedProxy(url, env, ctx) {
 
   const deadline = Date.now() + FEED_TIMEOUT_MS;
   let payload = null;
-  let fallback = false;
+  let source = 'online';
+  const live = query.action === 'search' && url.searchParams.get('features') === 'live';
   for (const [index,origin] of origins.entries()) {
-    const key = origin + query.action;
+    const key = origin + (live ? 'live' : query.action);
     if ((slowUntil.get(key) || 0) > Date.now()) continue;
     const remaining = deadline - Date.now();
     if (remaining <= 0) break;
     try {
-      payload = await requestSource(origin,query,Math.floor(remaining / (origins.length-index)));
+      const budget = Math.floor(remaining / (origins.length-index));
+      payload = await requestSource(origin,query,query.action === 'video' || live ? Math.min(1550,budget) : budget);
+      if (live && payload) payload = payload.filter(v=>v.isLive);
       if (payload) { slowUntil.delete(key); break; }
     } catch {}
-    if (query.action !== 'video') slowUntil.set(key,Date.now()+30000);
+    if (query.action === 'trending') slowUntil.set(key,Date.now()+30000);
   }
-  if (!payload || (Array.isArray(payload) && !payload.length)) {
+  if (!payload && query.action === 'video') {
+    const alt = await alternateDetails(origins,url.searchParams.get('id'),Math.min(deadline,Date.now()+2150));
+    if (alt) { payload = alt.item; source = alt.source; }
+  }
+  if (live && !payload?.length) {
+    // Some providers reject the live filter. Never label ordinary results as live.
+    const params = new URLSearchParams(url.searchParams);
+    params.delete('features');
+    for (const origin of origins) {
+      const ms = deadline - Date.now();
+      if (ms <= 0) break;
+      try {
+        const list = await requestSource(origin,buildFeedQuery(params),ms);
+        const matches = list?.filter(v=>v.isLive);
+        if (matches?.length) { payload=matches; source='live-filtered'; break; }
+      } catch {}
+    }
+  }
+  if (!payload || (Array.isArray(payload) && !payload.length) || source === 'oembed') {
     const saved = await backup(env,url,query).catch(()=>null);
     if (saved && (!payload || saved.length)) {
       payload = saved;
-      fallback = true;
+      source = 'catalog';
     }
   }
   if (!payload) {
@@ -421,8 +473,8 @@ async function handleFeedProxy(url, env, ctx) {
   }
   const result = Response.json(payload, {
     headers: {
-      'x-thotube-source': fallback ? 'catalog' : 'online',
-      'cache-control': 'public, max-age=' + (fallback ? 30 : query.action === 'video' ? 180 : query.action === 'trending' ? 120 : 60),
+      'x-thotube-source': source,
+      'cache-control': 'public, max-age=' + (source !== 'online' || live ? 30 : query.action === 'video' ? 180 : query.action === 'trending' ? 120 : 60),
       'x-content-type-options': 'nosniff'
     }
   });

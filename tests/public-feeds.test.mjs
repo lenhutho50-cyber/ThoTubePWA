@@ -128,3 +128,45 @@ test('manual redirects are refused and a failed primary is retried after cooldow
   assert.equal(await get(),'one.example');
   assert.equal(calls.length,4);
 });
+
+test('video 403 uses only exact IDs then bounded YouTube metadata',async t=>{
+  const original=global.fetch;
+  t.after(()=>{global.fetch=original;});
+  const env={PUBLIC_ACCESS:'true',INVIDIOUS_ORIGINS:'https://details.example'};
+  const call=()=>worker.fetch(new Request('https://app.example/api/feed?action=video&id=abcdefghijk'),env);
+  let exact=true;
+  global.fetch=async input=>{
+    const u=new URL(input);
+    if(u.pathname.startsWith('/api/v1/videos/')) return new Response(null,{status:403});
+    if(u.pathname==='/oembed') {
+      assert.equal(u.hostname,'www.youtube.com');
+      assert.equal(u.searchParams.get('url'),'https://www.youtube.com/watch?v=abcdefghijk');
+      return Response.json({type:'video',provider_name:'YouTube',title:'Basic',author_name:'Creator',html:'unsafe'});
+    }
+    return Response.json([{videoId:'wrong000001',title:'Other'},...(exact?[{videoId:'abcdefghijk',title:'Exact'}]:[])]);
+  };
+  const res=await call();
+  assert.equal(res.headers.get('x-thotube-source'),'search-id');
+  assert.equal((await res.json()).title,'Exact');
+  exact=false;
+  const basic=await call();
+  assert.equal(basic.headers.get('x-thotube-source'),'oembed');
+  assert.deepEqual(await basic.json(),{videoId:'abcdefghijk',title:'Basic',author:'Creator',isLive:false});
+});
+
+test('one failed search cannot disable live results or promote old videos',async t=>{
+  const original=global.fetch;
+  t.after(()=>{global.fetch=original;});
+  const env={PUBLIC_ACCESS:'true',INVIDIOUS_ORIGINS:'https://live.example'};
+  const call=q=>worker.fetch(new Request('https://app.example/api/feed?action=search&q='+q),env);
+  global.fetch=async input=>{
+    const u=new URL(input);
+    if(u.searchParams.has('features')||u.searchParams.get('q')==='bad')return new Response(null,{status:502});
+    return Response.json([{videoId:'abcdefghijk',title:'Replay'},{videoId:'12345678901',title:'Live',liveNow:true}]);
+  };
+  assert.equal((await call('bad')).status,502);
+  const live=await call('sport&features=live');
+  assert.equal(live.headers.get('x-thotube-source'),'live-filtered');
+  assert.deepEqual((await live.json()).map(v=>v.videoId),['12345678901']);
+  assert.equal((await (await call('sport')).json()).length,2);
+});

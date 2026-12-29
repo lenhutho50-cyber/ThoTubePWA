@@ -458,7 +458,8 @@
       return limited;
     }
     const direct = state.apiInstances.map(host => new URL(endpoint,host).href);
-    const routes = directUntil > Date.now() ? [...direct,sameOriginApi?.href] : [sameOriginApi?.href,...direct];
+    const directFirst = directUntil > Date.now() || (sameOriginApi && params.features === 'live');
+    const routes = directFirst ? [...direct,sameOriginApi?.href] : [sameOriginApi?.href,...direct];
     let reserve = null, empty = null;
     for (const url of [worker?.href,...routes].filter(Boolean).slice(0,4)) {
       try {
@@ -466,7 +467,7 @@
         if (items.catalog) { reserve = items; continue; }
         // A reachable but empty direct API can mask a useful fallback.
         if (!items.length) { empty = items; continue; }
-        if (direct.includes(url) && sameOriginApi) directUntil = Date.now() + 300000;
+        if (direct.includes(url) && sameOriginApi && params.features !== 'live') directUntil = Date.now() + 300000;
         if (url === sameOriginApi?.href) directUntil = 0;
         return save(items);
       } catch (error) {
@@ -1333,7 +1334,7 @@
     });
   }
 
-  let directMetaUntil = 0;
+  let preferWorkerUntil = 0;
   const videoMetaCache = new Map();
   const pendingVideoMeta = new Map();
   const enrichQueue = [];
@@ -1353,7 +1354,7 @@
         : '';
       const worker = state.workerUrl ? `${state.workerUrl}?action=video&id=${encodeURIComponent(videoId)}` : '';
       const inv = `${state.apiInstances[0] || DEFAULT_INVIDIOUS_POOL[0]}/api/v1/videos/${encodeURIComponent(videoId)}?hl=vi`;
-      const sources = (Math.max(directUntil,directMetaUntil) > Date.now()
+      const sources = (Date.now() >= preferWorkerUntil
         ? [worker, inv, sameOrigin] : [worker, sameOrigin, inv]).filter(Boolean);
       let reserve = null;
       const remember = (data,ttl) => {
@@ -1369,12 +1370,12 @@
           const norm = normalizeItem(raw);
           if (norm) {
             if (raw.catalog) { reserve = norm; continue; }
-            if (src === inv) directMetaUntil = Date.now() + 300000;
+            if (src === inv) preferWorkerUntil = 0;
             return remember(norm,API_CACHE_MS);
           }
         } catch (err) {
           if (signal.aborted || err.name === 'NotAllowedError') return null;
-          if (src === inv) directMetaUntil = 0;
+          if (src === inv) preferWorkerUntil = Date.now() + 30000;
         }
       }
       return reserve && !signal.aborted ? remember(reserve,30000) : null;

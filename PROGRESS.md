@@ -94,3 +94,9 @@ Cloudflare đã tự chạy lúc 22:30 ngày 29/12/2026 giờ Việt Nam trên 4
 - Hoãn khởi tạo Web Audio cho đến khi cần EQ hoặc giảm giọng. Sau khi gắn vào phần tử phát, bộ xử lý được dùng lại. Khi gián đoạn, thử phục hồi và tạm dừng lưu vị trí nếu sau 2 giây bộ xử lý vẫn chưa chạy. Bộ hẹn giờ có thể trễ khi hệ điều hành đóng băng trang.
 - 8 kiểm thử tự động, Chromium, WebKit và Wrangler dry-run đạt. Chromium thử tệp WAV im lặng và giả lập gián đoạn. WebKit Windows thử lệnh và trạng thái lỗi tệp vì không giải mã được mẫu. Không thay đổi YouTube IFrame.
 - Cần thử trên iPhone iOS 26 bằng tệp của người dùng trong Safari và PWA. Chuyển ứng dụng, khóa 60 giây, dùng nút tai nghe, thử ngắt/kết nối ở âm lượng thấp, xác nhận đường ra âm thanh, mở khóa kiểm tra vị trí và lặp lại với EQ. Chưa xác minh thiết bị thật.
+
+### 4.1.6 · Dự phòng API
+
+- Tách lỗi từng truy vấn tìm kiếm. Ưu tiên đường trực tiếp cho mục Live. Khi bộ lọc Live của nguồn lỗi, Worker chỉ dùng kết quả có cờ đang phát. Không lấy video cũ trong D1 thay cho Live.
+- Tra chi tiết bằng ID chính xác rồi dùng YouTube oEmbed khi cần. Giữ chẩn đoán nguồn chính và công bố nguồn được dùng trong lần quét mới. Trình duyệt thử Worker trước trong 30 giây khi đường trực tiếp lỗi.
+- 10 bài kiểm thử đạt, gồm lỗi 403, 502, ID không khớp, lọc Live. Chromium và WebKit qua luồng trang chủ, tìm kiếm, thu nhỏ, xoay, ngoại tuyến và cập nhật. Chưa thử iPhone thật.
