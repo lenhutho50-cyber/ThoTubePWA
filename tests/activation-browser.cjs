@@ -33,6 +33,11 @@ async function check(engine, worker) {
     }, async (req, res) => {
       try {
         const url = new URL(req.url, base);
+        if (['directqa','reserveqa'].includes(url.searchParams.get('q'))) {
+          res.writeHead(200, {'Content-Type':'application/json','X-ThoTube-Source':'catalog'})
+            .end(JSON.stringify([{videoId:'reservetest',title:'Reserve result'}]));
+          return;
+        }
         const result = await worker.fetch(new Request(url, { headers:req.headers }), env);
         if (url.pathname === '/api/feed') calls.push([url.searchParams.get('action'), result.status]);
         res.writeHead(result.status, Object.fromEntries(result.headers)).end(Buffer.from(await result.arrayBuffer()));
@@ -41,6 +46,12 @@ async function check(engine, worker) {
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
     base = 'https://127.0.0.1:' + server.address().port;
     await ctx.route(/^https:\/\/(?!127\.0\.0\.1:)/, route => {
+      const u = new URL(route.request().url());
+      if (u.hostname === 'yt.chocolatemoo53.com') {
+        if (u.searchParams.get('q') === 'directqa') return route.fulfill({
+          headers:{'Access-Control-Allow-Origin':'*'},json:[{videoId:'directvideo',title:'Direct result'}]});
+        if (u.searchParams.get('q') === 'reserveqa' || u.pathname.includes('/videos/directvideo')) return route.abort();
+      }
       if (route.request().resourceType() === 'fetch') errors.push('Unexpected external fetch');
       return route.abort();
     });
@@ -55,6 +66,12 @@ async function check(engine, worker) {
     await p.locator('#searchInput').press('Enter');
     await p.waitForFunction(() => !document.querySelector('#feedSection').hasAttribute('aria-busy'));
     assert.ok(calls.some(([kind, status]) => kind === 'search' && status === 200));
+    for (const [q, expected] of [['directqa','Direct result'],['reserveqa','Reserve result']]) {
+      await p.locator('#searchInput').fill(q);
+      await p.locator('#searchInput').press('Enter');
+      await p.getByText(expected,{exact:true}).first().waitFor();
+    }
+    await p.locator('#feedStatus').filter({hasText:'dự phòng'}).waitFor();
     assert.deepEqual(errors, []);
     console.log(engine.name(), 'public home, legacy redirect and search without activation passed');
   } finally {

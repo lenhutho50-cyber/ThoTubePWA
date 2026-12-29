@@ -60,3 +60,8 @@ Phiên bản mới hiển thị gợi ý sẵn có ngay và chỉ tải YouTube 
 - Bao gồm 4.0 và 3.4.1. Bỏ bước nhập mã và chuyển /activate về /. Worker công khai không có binding tới DB mã cũ. Không thay đổi trang quản trị, tên miền, đường dẫn, IndexedDB hay bộ nhớ cục bộ.
 - Tự kiểm tra mỗi 30 phút và khi có yêu cầu. Kho dự phòng thotube-feed-v41 chỉ chứa dữ liệu công khai. Thử nguồn kế tiếp khi lỗi, tạm ngừng gọi nguồn lỗi 30 giây trong tiến trình, chỉ dùng bản dự phòng tối đa 7 ngày. /api/health báo trạng thái kiểm tra định kỳ. Không thay thế trình phát YouTube.
 - Kiểm thử định kỳ hàng tuần trên GitHub. Trước phát hành, 6 bài Node, Chromium và WebKit Windows qua kiểm thử truy cập không mã, tìm kiếm và smoke. Bài ngoại tuyến và MP3 qua Chromium, WebKit Windows không có đủ khả năng giải mã. Chưa thử thiết bị iOS thật.
+
+### 4.1.1
+
+- Khi máy chủ chỉ có danh mục dự phòng, thử lấy dữ liệu trực tuyến từ trình duyệt trước khi hiển thị danh mục. Ghi nhớ đường kết nối trực tiếp hoạt động trong 5 phút. Kiểm thử Chromium và WebKit mô phỏng hai trường hợp nguồn trực tiếp hoạt động và mất cả hai kết nối.
+- Gỡ thông báo kích hoạt khỏi liên kết GitHub Pages và cài đặt.
