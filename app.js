@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = '3.4.1';
+  const APP_VERSION = '4.0.0';
   const activatedBuild = !!document.querySelector('script[src="/session-guard.js"]');
   const VIDEO_ID = /^[A-Za-z0-9_-]{11}$/;
   const API_CACHE_MS = 120_000;
@@ -212,10 +212,88 @@
     toastTimer = setTimeout(() => els.toast.classList.add('hidden'), 2400);
   }
 
+  const defaults = { oled:false, hideShorts:false, hideLive:false, swipe:true, resume:true, karaokeTab:false, toolsFirst:false };
+  function validatePreferences(value) {
+    if (!value || Object.keys(defaults).some(k => typeof value[k] !== 'boolean')) throw new Error('Invalid preferences');
+    return Object.fromEntries(Object.keys(defaults).map(k => [k, value[k]]));
+  }
+  let prefs = { ...defaults };
+  try { prefs = validatePreferences(JSON.parse(readStorage('tho.ui.v4'))); } catch (_) {}
+
+  function applyPreferences() {
+    applyTheme(state.theme);
+    const shortcut = els.bottomNav.querySelector('[data-tab="live"],[data-tab="karaoke"]');
+    shortcut.dataset.tab = prefs.karaokeTab ? 'karaoke' : 'live';
+    shortcut.querySelector('span').textContent = prefs.karaokeTab ? 'Karaoke' : 'Trực tiếp';
+    const tools = els.floatingMenuBtn;
+    if (prefs.toolsFirst) els.bottomNav.insertBefore(tools, shortcut);
+    else els.bottomNav.append(tools);
+    updateNav(feedView);
+    els.watchTitle.classList.toggle('swipe-title', prefs.swipe);
+  }
+
+  function savePreferences(next, theme = state.theme) {
+    const refresh = next.hideLive !== prefs.hideLive || next.hideShorts !== prefs.hideShorts;
+    prefs = validatePreferences(next);
+    writeStorage('tho.ui.v4', JSON.stringify(prefs));
+    state.theme = theme === 'light' ? 'light' : 'dark';
+    writeStorage('thotube_theme', state.theme);
+    applyPreferences();
+    if (refresh) {
+      homeExtra.length = topicIndex = 0;
+      if (Object.hasOwn(CATEGORY_PARAMS, feedView)) loadFeed(feedView);
+    }
+  }
+
+  function wirePreferences() {
+    const names = {
+      oled:'Đen OLED ở chế độ tối', hideShorts:'Ẩn Shorts trong đề xuất',
+      hideLive:'Ẩn trực tiếp trên Trang chủ', swipe:'Vuốt tiêu đề xuống để thu nhỏ',
+      resume:'Xem tiếp từ vị trí đã lưu', karaokeTab:'Đổi nút Trực tiếp thành Karaoke',
+      toolsFirst:'Đặt Công cụ cạnh Trang chủ'
+    };
+    for (const [key, label] of Object.entries(names)) {
+      const row = document.createElement('label');
+      const input = document.createElement('input');
+      input.type = 'checkbox';
+      input.checked = prefs[key];
+      input.id = 'pref-' + key;
+      input.onchange = () => savePreferences({ ...prefs, [key]: input.checked });
+      row.append(label, input);
+      $('preferenceRows').append(row);
+    }
+    $('exportPrefs').onclick = () => {
+      const file = new Blob([JSON.stringify({format:'tho-ui-4', theme:state.theme, prefs})], {type:'application/json'});
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(file);
+      a.download = 'ThoTube-4-cai-dat.json';
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+    };
+    $('importPrefs').onclick = () => $('prefFile').click();
+    $('prefFile').onchange = async event => {
+      const file = event.target.files[0];
+      if (!file) return;
+      event.target.value = '';
+      try {
+        if (file.size > 8192) throw new Error();
+        const data = JSON.parse(await file.text());
+        if (data.format !== 'tho-ui-4' || !['light','dark'].includes(data.theme)) throw new Error();
+        const next = validatePreferences(data.prefs);
+        if (!event.target.isConnected || els.subModal.classList.contains('hidden')) return;
+        savePreferences(next, data.theme);
+        openSettingsModal();
+        showToast('Đã khôi phục cài đặt');
+      } catch (_) { showToast('Tệp cài đặt không hợp lệ'); }
+    };
+  }
+
   function applyTheme(theme) {
     state.theme = theme === 'light' ? 'light' : 'dark';
     document.documentElement.setAttribute('data-theme', state.theme);
-    const bgHex = state.theme === 'dark' ? '#0f0f0f' : '#ffffff';
+    const oled = prefs.oled && state.theme === 'dark';
+    document.documentElement.classList.toggle('oled', oled);
+    const bgHex = oled ? '#000000' : state.theme === 'dark' ? '#0f0f0f' : '#ffffff';
     document.documentElement.style.backgroundColor = bgHex;
 
     const meta = document.querySelector('meta[name="theme-color"]');
@@ -567,6 +645,7 @@
       channelHandle,
       authorAvatar: resolveChannelAvatar(raw),
       isLive,
+      isShort: raw.isShort === true || raw.type === 'shorts' || /#shorts\b/i.test(title),
       isReplay,
       lengthSeconds,
       viewCount: Number.isFinite(Number(raw.viewCount)) ? Number(raw.viewCount) : 0,
@@ -704,8 +783,9 @@
     return result;
   }
 
-  function allocateSmartFeed(rawItems, category = 'home', prefs = null) {
-    const cleanAll = dedupeItems((Array.isArray(rawItems) ? rawItems : []).filter(Boolean));
+  function allocateSmartFeed(rawItems, category = 'home', tastes = null) {
+    const cleanAll = dedupeItems((Array.isArray(rawItems) ? rawItems : []).filter(it => it &&
+      !(prefs.hideShorts && it.isShort) && !(prefs.hideLive && category === 'home' && it.isLive)));
     if (!cleanAll.length) return [];
 
     const filtered = cleanAll.filter((it) => !isCommercialSpam(it));
@@ -714,7 +794,7 @@
     if (category === 'live') {
       const liveOnly = working
         .filter((it) => it.isLive)
-        .map((it, i) => ({ it, i, s: scoreFeedItem(it, 'live', prefs) }))
+        .map((it, i) => ({ it, i, s: scoreFeedItem(it, 'live', tastes) }))
         .sort((a, b) => b.s - a.s || a.i - b.i)
         .map((x) => x.it);
       return diversifyByChannel(liveOnly);
@@ -727,7 +807,7 @@
     const livePool = working.filter((it) => it.isLive);
 
     const sortWithScore = (arr) => arr
-      .map((it, i) => ({ it, i, s: scoreFeedItem(it, category, prefs) }))
+      .map((it, i) => ({ it, i, s: scoreFeedItem(it, category, tastes) }))
       .sort((a, b) => b.s - a.s || a.i - b.i)
       .map((x) => x.it);
 
@@ -778,7 +858,8 @@
   };
 
   function updateNav(category) {
-    const tab = category === 'live' ? 'live' : 'home';
+    const shortcut = prefs.karaokeTab ? 'karaoke' : 'live';
+    const tab = category === shortcut ? category : 'home';
     document.querySelectorAll('.nav-item[data-tab]').forEach((item) => {
       const active = item.dataset.tab === tab;
       item.classList.toggle('active', active);
@@ -858,6 +939,7 @@
       const seen = new Set(items.map(it => it.videoId));
       items = items.concat(homeExtra.filter(it => !seen.has(it.videoId)));
     }
+    if (feedView === 'home' && prefs.hideLive) items = items.filter(it => !it.isLive);
     state.feedItems = items;
     displayedView = feedView;
     els.feedStatus.textContent = message;
@@ -872,10 +954,11 @@
   async function loadFeed(category) {
     if (!Object.hasOwn(CATEGORY_PARAMS, category)) category = 'home';
     state.category = category;
+    if (state.dualOpen && category !== feedView) els.closeDualPaneBtn.click();
     const signal = beginFeed(category);
     updateNav(category);
     if (!state.feedItems.length && category === 'home') {
-      state.feedItems = FALLBACK_FEED;
+      state.feedItems = prefs.hideLive ? FALLBACK_FEED.filter(it => !it.isLive) : FALLBACK_FEED;
       renderVideoFeed();
     }
     const [action, params] = CATEGORY_PARAMS[category];
@@ -1118,6 +1201,7 @@
       return playYouTubeVideo({ videoId: id, title: 'Video YouTube (' + id + ')', author: 'Link trực tiếp', isLive: false });
     }
 
+    if (state.dualOpen) els.closeDualPaneBtn.click();
     const signal = beginFeed('search:' + q);
     updateNav('search');
     try {
@@ -1528,7 +1612,7 @@
   }
 
   function getResumePosition(videoId) {
-    if (!videoId) return 0;
+    if (!videoId || !prefs.resume) return 0;
     const value = Number(readStorage('thotube_resume_' + videoId));
     return Number.isFinite(value) ? Math.max(0, value) : 0;
   }
@@ -1544,6 +1628,10 @@
     if (state.playerMode !== 'yt' || !state.currentVideo || !ytPlayerReady) return;
     try {
       const videoId = state.currentVideo.videoId;
+      if (state.ytPlayer.getPlayerState?.() === 0 && state.ytPlayer.getVideoData?.()?.video_id === videoId) {
+        writeStorage('thotube_resume_' + videoId, null);
+        return;
+      }
       const active = state.ytPlayer.getVideoData?.()?.video_id;
       if (!active || active === videoId) saveResumePosition(videoId, state.ytPlayer.getCurrentTime());
     } catch (_) {}
@@ -1676,6 +1764,10 @@
               saveCurrentPosition();
               stopResumeTracker();
             }
+            if (st === 0 && singQueue.length) {
+              singNext();
+              return;
+            }
             if (st === 0 && state.playlist.some((p) => p.videoId === state.currentVideo?.videoId)) {
               playNextInPlaylist(true);
             }
@@ -1777,6 +1869,7 @@
     if (!file) return 0;
     const key = `thotube_local_${file.name}_${file.size}`;
     state.localFileKey = key;
+    if (!prefs.resume) return 0;
     const val = Number(readStorage(key));
     return Number.isFinite(val) && val > 3 ? val : 0;
   }
@@ -1814,6 +1907,8 @@
 
   function playYouTubeVideo(item, { autoplay = true } = {}) {
     if (!item || typeof item.videoId !== 'string' || !VIDEO_ID.test(item.videoId)) return;
+    const queued = singQueue.findIndex(v => v.videoId === item.videoId);
+    if (queued >= 0) { singQueue.splice(queued, 1); renderQueue(); }
     ++localRequest;
     recordLocalWatchPref(item);
     if (state.playerMode === 'yt' && state.currentVideo?.videoId === item.videoId) {
@@ -2228,17 +2323,51 @@
   }
 
   // ---- Dual Screen ----
+  const singQueue = [];
+  let singMode = '';
+  function renderQueue() {
+    const box = $('singQueue');
+    box.replaceChildren();
+    box.hidden = !singQueue.length;
+    if (!singQueue.length) return;
+    const next = document.createElement('button');
+    next.type = 'button';
+    next.textContent = 'Phát tiếp · ' + singQueue.length;
+    next.onclick = singNext;
+    const title = document.createElement('span');
+    title.textContent = singQueue[0].title;
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.textContent = 'Bỏ';
+    remove.setAttribute('aria-label', 'Bỏ bài kế tiếp');
+    remove.onclick = () => { singQueue.shift(); renderQueue(); };
+    box.append(next, title, remove);
+  }
+  function singNext() {
+    const item = singQueue.shift();
+    if (!item) return;
+    renderQueue();
+    playYouTubeVideo(item);
+  }
+  function chooseSingMode(mode) {
+    singMode = mode;
+    for (const button of $('singModes').children)
+      button.setAttribute('aria-pressed', String(button.dataset.tone === mode));
+    runDualSearch(els.dualSearchInput.value);
+  }
+
   async function runDualSearch(query) {
     dualAbortCtrl?.abort();
     dualAbortCtrl = new AbortController();
     const { signal } = dualAbortCtrl;
-    const q = (query || '').trim().slice(0, 200) || 'karaoke';
+    const base = singMode ? cleanLyricsQuery(query) : query;
+    const q = [base.trim().slice(0, 170), singMode].filter(Boolean).join(' ') || 'karaoke';
     els.dualResults.innerHTML = '<div style="font-size:12px;color:var(--muted);padding:6px 0;">Đang tìm...</div>';
     try {
       const list = await apiGet('search', { q }, signal);
       if (signal.aborted) return;
       const items = dedupeItems((Array.isArray(list) ? list : []).map(normalizeItem).filter(Boolean)).slice(0, 12);
-      els.dualResults.innerHTML = '';
+      els.dualResults.textContent = items.length ? '' : 'Không có kết quả. Thử tên bài khác.';
       items.forEach((it) => {
         const row = document.createElement('div');
         row.className = 'dual-item';
@@ -2248,10 +2377,26 @@
             <div class="dual-item-title"></div>
             <div class="dual-item-sub"></div>
           </div>
-          <span class="pill-btn-sm">Phát</span>
+          <button type="button" class="pill-btn-sm sing-add">+ Chờ</button>
         `;
         row.querySelector('.dual-item-title').textContent = it.title;
         row.querySelector('.dual-item-sub').textContent = it.author || 'YouTube';
+        const play = row.querySelector('.dual-item-title');
+        play.setAttribute('role','button');
+        play.tabIndex = 0;
+        play.onkeydown = e => {
+          if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); playYouTubeVideo(it); }
+        };
+        const add = row.querySelector('.sing-add');
+        add.setAttribute('aria-label','Thêm vào hàng chờ · ' + it.title);
+        add.onclick = event => {
+          event.stopPropagation();
+          if (state.currentVideo?.videoId === it.videoId || singQueue.some(v => v.videoId === it.videoId))
+            return showToast('Bài này đang phát hoặc đã xếp hàng');
+          singQueue.push(it);
+          renderQueue();
+          showToast('Đã thêm vào hàng chờ');
+        };
         row.addEventListener('click', () => playYouTubeVideo(it));
         els.dualResults.appendChild(row);
       });
@@ -3236,7 +3381,7 @@
 
       case 'livechat':
         if (!state.currentVideo?.videoId) {
-          loadFeed('live');
+          loadFeed(tab);
           showToast('Đã chuyển sang danh sách Livestream có chat trực tiếp');
         } else if (!state.currentVideo.isLive) {
           showToast('Video này không phải livestream trực tiếp nên không có khung chat.');
@@ -3399,7 +3544,19 @@
   }
 
   function openSettingsModal() {
-    openSubModal(`Cài đặt · Tho Tube v${APP_VERSION}`, `
+    openSubModal(`Tho Tube Premium · ${APP_VERSION}`, `
+      <section class="v4-options">
+        <h3>Giao diện và phát video</h3>
+        <div id="preferenceRows"></div>
+        <h3>Sao lưu cài đặt</h3>
+        <p>Chỉ lưu các tùy chọn trên và chế độ sáng tối. Mã kích hoạt và dữ liệu cá nhân không nằm trong tệp.</p>
+        <div class="ctrl-row">
+          <button id="exportPrefs" class="btn-glass-sm" type="button">Xuất tệp</button>
+          <button id="importPrefs" class="btn-glass-sm" type="button">Nhập tệp</button>
+          <input id="prefFile" hidden type="file" accept=".json,application/json">
+        </div>
+      </section>
+      <details><summary>Hướng dẫn cài đặt và nguồn video</summary>
       <div style="font-size:12.5px;line-height:1.5;color:#d1d5db;">
         <b>1. Cài làm app chính thức trên iPhone (không cần máy tính, không hết hạn 7 ngày):</b><br/>
         Mở link Tho Tube PWA bằng <b>Safari</b> → bấm nút <b>Chia sẻ (□↑)</b> → chọn <b>Thêm vào Màn hình chính</b>.
@@ -3413,7 +3570,9 @@
         <button id="saveWorkerBtn" class="btn-primary-sm" type="button">Lưu cài đặt</button>
         <button id="clearWorkerBtn" class="btn-glass-sm" type="button">Mặc định</button>
       </div>
+      </details>
     `, () => {
+      wirePreferences();
       $('saveWorkerBtn').onclick = () => {
         const input = $('workerUrlInput').value.trim();
         const url = workerOrigin(input);
@@ -3563,6 +3722,19 @@
     };
 
     els.minimizeWatchBtn.onclick = minimizePlayer;
+    let dragTitle = null;
+    els.watchTitle.onpointerdown = e => {
+      if (!prefs.swipe || !e.isPrimary) return;
+      dragTitle = {x:e.clientX, y:e.clientY, id:e.pointerId};
+      els.watchTitle.setPointerCapture(e.pointerId);
+    };
+    els.watchTitle.onpointercancel = () => { dragTitle = null; };
+    els.watchTitle.onpointerup = e => {
+      if (!dragTitle || dragTitle.id !== e.pointerId) return;
+      const dy = e.clientY - dragTitle.y;
+      if (dy > 56 && dy > Math.abs(e.clientX - dragTitle.x) * 1.5) minimizePlayer();
+      dragTitle = null;
+    };
     els.closeWatchBtn.onclick = closePlayer;
     els.miniPlayerInfo.onclick = restorePlayer;
     els.miniCloseBtn.onclick = closePlayer;
@@ -3746,7 +3918,10 @@
         syncMiniPlayback(playing);
         updateMediaPositionState();
         if (event === 'pause') saveLocalPosition();
-        if (event === 'ended') playLocalQueueStep(1, true);
+        if (event === 'ended') {
+          if (singQueue.length) singNext();
+          else playLocalQueueStep(1, true);
+        }
       });
     }
     let lastPosSave = 0;
@@ -3782,6 +3957,18 @@
 
     els.watchSavePlaylistBtn.onclick = addCurrentToPlaylist;
     els.watchLyricsBtn.onclick = () => handleFunctionAction('lyrics');
+    $('singBtn').onclick = () => {
+      els.dualSearchInput.value = cleanLyricsQuery(state.currentVideo?.title || '').slice(0, 160);
+      if (!state.dualOpen) {
+        state.dualOpen = true;
+        els.dualPane.classList.remove('hidden');
+        els.tileDual.classList.add('highlight');
+      }
+      chooseSingMode('karaoke');
+      els.dualPane.scrollIntoView({block:'start'});
+    };
+    for (const button of $('singModes').children)
+      button.onclick = () => chooseSingMode(button.dataset.tone);
     els.watchDualBtn.onclick = () => handleFunctionAction('dual');
     if (els.watchDownloadBtn) els.watchDownloadBtn.onclick = () => openDownloadCenter(state.currentVideo, 'mp4');
     if (els.miniDownloadBtn) els.miniDownloadBtn.onclick = () => openDownloadCenter(state.currentVideo, 'mp4');
@@ -3864,10 +4051,10 @@
           closeSearchMode();
           if (state.currentVideo && !state.isMinimized) minimizePlayer();
           loadFeed('home');
-        } else if (tab === 'live') {
+        } else if (tab === 'live' || tab === 'karaoke') {
           closeSearchMode();
           if (state.currentVideo && !state.isMinimized) minimizePlayer();
-          loadFeed('live');
+          loadFeed(tab);
         } else if (tab === 'playlist') {
           handleFunctionAction('playlist');
         } else if (tab === 'donate') {
@@ -3960,7 +4147,7 @@
   }
   initServiceWorker();
   initNetworkStatus();
-  applyTheme(state.theme);
+  applyPreferences();
   checkIosInstallBanner();
   wireEvents();
   restoreSession();

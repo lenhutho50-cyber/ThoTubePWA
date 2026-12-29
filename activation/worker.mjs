@@ -216,6 +216,7 @@ function feedVideoMetadata(item) {
   const nowSec = Math.floor(Date.now() / 1000);
   const suspiciousZeroPub = pub !== null && Math.abs(nowSec - pub) < 900 && (!result.viewCount || result.viewCount === 0);
   if (pub !== null && !suspiciousZeroPub) result.published = pub;
+  if (item.isShort === true || item.type === 'shorts') result.isShort = true;
   result.isLive = item.liveNow === true || item.isLive === true;
   return result;
 }
@@ -280,7 +281,7 @@ export default {
       if (PUBLIC_FILES.has(url.pathname)) return await env.ASSETS.fetch(request);
       const active = await authorized(request, env.DB);
       if (url.pathname === '/session') return reply(null, {
-        status: active ? 204 : 401, headers: { 'X-ThoTube-Version': '3.4.1' }
+        status: active ? 204 : 401, headers: { 'X-ThoTube-Version': '4.0.0' }
       });
       if (url.pathname === '/activate') return active ? redirect('/') : activationPage();
       if (!active) {

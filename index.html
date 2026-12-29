@@ -10,12 +10,12 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="Tho Tube" />
-  <title>Tho Tube</title>
+  <title>Tho Tube Premium</title>
   <link rel="manifest" href="./manifest.webmanifest?v=2" />
   <link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon.png?v=2" />
   <link rel="icon" type="image/png" sizes="48x48" href="./icons/favicon.png?v=2" />
   <script>try{const t=localStorage.getItem('thotube_theme');if(t==='light'||t==='dark')document.documentElement.dataset.theme=t}catch{}</script>
-  <link rel="stylesheet" href="./styles.css?v=3.4.1" />
+  <link rel="stylesheet" href="./styles.css?v=4.0.0" />
 </head>
 <body>
   <div id="app" class="app-shell">
@@ -131,6 +131,7 @@
               <span id="watchLiveChatLabel">Thanh chat trực tiếp</span>
             </button>
             <button id="watchFullscreenBtn" class="action-pill" type="button" aria-pressed="false">⛶ Toàn màn hình</button>
+            <button id="singBtn" class="action-pill" type="button">Karaoke</button>
             <button id="watchRotateBtn" class="action-pill" type="button">↻ Xoay ngang</button>
             <button id="watchAspectModeBtn" class="action-pill" type="button">Tỷ lệ: FIT</button>
             <button id="playLocalBtn" class="action-pill hidden" type="button">▶ Phát tệp</button>
@@ -164,6 +165,28 @@
         </div>
       </section>
 
+      <!-- Dual Screen Bottom Selector Pane -->
+      <section id="dualPane" class="dual-pane hidden">
+        <div class="dual-pane-header">
+          <span>Chọn bài tiếp theo</span>
+          <div class="dual-pane-actions">
+            <button id="closeDualPaneBtn" class="pill-btn-sm" type="button">Xong</button>
+          </div>
+        </div>
+        <div class="dual-search-row">
+          <input id="dualSearchInput" type="search" placeholder="Tên bài hát hoặc ca sĩ" />
+          <button id="dualSearchBtn" class="btn-primary-sm" type="button">Tìm</button>
+        </div>
+        <div id="singModes" aria-label="Tìm bản karaoke" role="group">
+          <button type="button" data-tone="" aria-pressed="true">Gốc</button>
+          <button type="button" data-tone="karaoke">Karaoke</button>
+          <button type="button" data-tone="karaoke tone nam">Tone nam</button>
+          <button type="button" data-tone="karaoke tone nữ">Tone nữ</button>
+          <button type="button" data-tone="karaoke song ca">Song ca</button>
+        </div>
+        <div id="singQueue" hidden aria-live="polite"></div>
+        <div id="dualResults" class="dual-results"></div>
+      </section>
       <!-- Feed Section -->
       <section id="feedSection" class="feed-section" aria-label="Danh sách video">
         <div id="feedStatus" class="feed-status hidden" role="status"></div>
@@ -173,20 +196,6 @@
         </div>
       </section>
 
-      <!-- Dual Screen Bottom Selector Pane -->
-      <section id="dualPane" class="dual-pane hidden">
-        <div class="dual-pane-header">
-          <span>Chọn bài tiếp theo (Màn hình phụ)</span>
-          <div class="dual-pane-actions">
-            <button id="closeDualPaneBtn" class="pill-btn-sm danger" type="button">Đóng</button>
-          </div>
-        </div>
-        <div class="dual-search-row">
-          <input id="dualSearchInput" type="search" placeholder="Tìm bài hát ở màn hình phụ..." />
-          <button id="dualSearchBtn" class="btn-primary-sm" type="button">Tìm</button>
-        </div>
-        <div id="dualResults" class="dual-results"></div>
-      </section>
     </main>
 
     <!-- Mini Player Bar (when watch is minimized) -->
@@ -353,9 +362,9 @@
           </button>
         </div>
 
-        <div class="sheet-footer" style="grid-template-columns: minmax(0, 1fr);">
+        <div class="sheet-footer">
           <button id="openDonateFromSheet" class="sheet-footer-btn" type="button">ỦNG HỘ TÁC GIẢ</button>
-          <button id="openSettingsFromSheet" class="sheet-footer-btn hidden" type="button" hidden>Cài đặt · v3.4.1</button>
+          <button id="openSettingsFromSheet" class="sheet-footer-btn" type="button">Cài đặt · 4.0</button>
         </div>
       </div>
     </div>
@@ -422,7 +431,7 @@
     <div id="toast" class="toast hidden"></div>
   </div>
 
-  <script defer src="./media-tools.js?v=3.4.1"></script>
-  <script defer src="./app.js?v=3.4.1"></script>
+  <script defer src="./media-tools.js?v=4.0.0"></script>
+  <script defer src="./app.js?v=4.0.0"></script>
 </body>
 </html>

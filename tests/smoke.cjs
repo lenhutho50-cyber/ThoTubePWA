@@ -23,8 +23,8 @@ const server = createServer(async (req, res) => {
   try {
     let body = await readFile(join(root, rel));
     // Emulate the next complete release on the same URL for the SW upgrade test.
-    if (version !== '3.4.1' && ['sw.js', 'app.js', 'media-tools.js', 'index.html'].includes(rel)) {
-      body = body.toString('utf8').replaceAll('3.4.1', version);
+    if (version !== '4.0.0' && ['sw.js', 'app.js', 'media-tools.js', 'index.html'].includes(rel)) {
+      body = body.toString('utf8').replaceAll('4.0.0', version);
     }
     res.writeHead(200, { 'Content-Type': mime[extname(rel)], 'Cache-Control': 'no-store', Connection: 'close' }).end(body);
   } catch (_) { res.writeHead(404).end(); }
@@ -41,6 +41,7 @@ function youtubeFixture() {
   window.YT = {
     Player: class {
       constructor(holder, config) {
+        window.mockYT.instance = this;
         window.mockYT.created += 1;
         this.events = config.events;
         this.id = config.videoId;
@@ -76,7 +77,7 @@ function youtubeFixture() {
 const fixture = '(' + youtubeFixture.toString() + ')()';
 
 async function smoke(engine, url) {
-  version = '3.4.1';
+  version = '4.0.0';
   const browser = await engine.launch(engine === chromium && process.env.CHROMIUM_PATH
     ? { executablePath: process.env.CHROMIUM_PATH } : {});
   try {
@@ -153,7 +154,11 @@ async function smoke(engine, url) {
     await page.waitForFunction(() => window.mockYT?.loads.length === 1);
     const iframe = await page.locator('#ytPlayerMount iframe').elementHandle();
     console.log(engine.name() + ': player loaded');
-    await page.locator('#minimizeWatchBtn').click();
+    const titleBox = await page.locator('#watchTitle').boundingBox();
+    await page.mouse.move(titleBox.x + 12, titleBox.y + 8);
+    await page.mouse.down();
+    await page.mouse.move(titleBox.x + 12, titleBox.y + 90, {steps:6});
+    await page.mouse.up();
     await page.locator('#miniPlayerBar').waitFor();
     if (process.env.THOTUBE_QA_SCREENSHOTS) await page.screenshot({path: join(process.env.THOTUBE_QA_SCREENSHOTS, engine.name() + '-mini.png'),timeout:4000});
     assert.ok((await iframe.boundingBox()).height >= 200, 'mini YouTube player remains visible');
@@ -184,16 +189,52 @@ async function smoke(engine, url) {
     await page.locator('#watchLyricsBtn').click();
     await page.getByText('Một câu hát', { exact: false }).waitFor();
     await page.locator('#closeSubModalBtn').click();
+    await page.setViewportSize({width:393,height:852});
+    await page.locator('#singBtn').click();
+    await page.locator('[data-tone="karaoke tone nam"]').click();
+    await page.locator('.sing-add').nth(3).click();
+    assert.equal(await page.evaluate(() => window.mockYT.loads.length), 1);
+    assert.ok((await iframe.boundingBox()).y >= -1, 'Keep player visible while choosing songs');
+    assert.match(await page.locator('#singQueue').innerText(), /Video QA 3/);
+    if (process.env.THOTUBE_QA_SCREENSHOTS) await page.screenshot({path: join(process.env.THOTUBE_QA_SCREENSHOTS,engine.name()+'-sing.png')});
+    await page.locator('#closeDualPaneBtn').click();
     await page.locator('#watchDualBtn').click();
     await page.locator('.dual-item').nth(1).click();
     await page.waitForFunction(() => window.mockYT.loads.length === 2);
     assert.equal(await page.evaluate(() => window.mockYT.created), 1);
     assert.equal(apiLoads, 1);
+    await page.evaluate(() => window.mockYT.instance.change(0));
+    await page.waitForFunction(() => window.mockYT.loads.length === 3);
+    assert.equal(await page.evaluate(() => window.mockYT.loads[2].videoId), records[3].videoId);
+    await page.locator('#closeDualPaneBtn').click();
     await page.locator('#closeWatchBtn').click();
     assert.equal(await page.evaluate(() => window.mockYT.stopped), 1);
     await page.locator('[data-tab="donate"]').click();
     assert.equal(await page.locator('#donateModal img').getAttribute('src'), './icons/thotube-donate-qr.png');
     await page.locator('#closeDonateBtn').click();
+    await page.locator('#floatingMenuBtn').click();
+    await page.locator('#openSettingsFromSheet').click();
+    await page.locator('#pref-oled').check();
+    await page.locator('#pref-hideShorts').check();
+    await page.locator('#pref-hideLive').check();
+    assert.deepEqual(await page.evaluate(() => window.ThoTubeFeedEngine.allocateSmartFeed([
+      {videoId:'short',title:'Short',isShort:true}, {videoId:'live',title:'Live',isLive:true},
+      {videoId:'normal',title:'Regular',lengthSeconds:45}
+    ]).map(it => it.videoId)), ['normal']);
+    await page.locator('#pref-karaokeTab').check();
+    await page.locator('#pref-toolsFirst').check();
+    await page.locator('[data-tab=karaoke]').waitFor();
+    assert.equal(await page.evaluate(() => getComputedStyle(document.body).backgroundColor),'rgb(0, 0, 0)');
+    if (process.env.THOTUBE_QA_SCREENSHOTS) await page.screenshot({path: join(process.env.THOTUBE_QA_SCREENSHOTS,engine.name()+'-prefs.png')});
+    const saved = await page.evaluate(() => localStorage.getItem('tho.ui.v4'));
+    await page.locator('#prefFile').setInputFiles({name:'invalid.json',mimeType:'application/json',buffer:Buffer.from('{"format":"tho-ui-4","prefs":{"oled":"no"}}')});
+    await page.waitForTimeout(120);
+    assert.equal(await page.evaluate(() => localStorage.getItem('tho.ui.v4')), saved);
+    const imported = {...JSON.parse(saved), toolsFirst:false, hideLive:false};
+    await page.locator('#prefFile').setInputFiles({name:'prefs.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify({format:'tho-ui-4',prefs:imported,theme:'dark'}))});
+    await page.waitForFunction(() => !document.getElementById('pref-toolsFirst').checked);
+    assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem('tho.ui.v4'))),imported);
+    await page.locator('#closeSubModalBtn').click();
     await page.locator('#toggleThemeHeaderBtn').click();
     assert.equal(await page.locator('html').getAttribute('data-theme'), 'light');
 
@@ -273,7 +314,6 @@ async function smoke(engine, url) {
     assert.deepEqual(violations, []);
     console.log(engine.name() + ': feed, cache, cancellation, playlist, donation, theme, live chat, local media, player, mini and fullscreen passed');
 
-    await page.locator('#closeDualPaneBtn').click();
     for (const [width, height] of [[320,568],[440,956]]) {
       await page.setViewportSize({width,height});
       await page.waitForFunction(() => document.documentElement.scrollWidth === innerWidth);
@@ -301,12 +341,12 @@ async function smoke(engine, url) {
     await swPage.goto(url, {waitUntil:'domcontentloaded'});
     await swPage.waitForFunction(() => !!navigator.serviceWorker.controller, null, { polling: 200 });
     assert.equal(swLoads, 1, 'first service worker install must not reload');
-    version = '3.4.2';
+    version = '4.0.1';
     await swPage.evaluate(async () => (await navigator.serviceWorker.getRegistration()).update());
     await swPage.locator('#updateBanner').waitFor();
     assert.equal(swLoads, 1, 'a pending update must not reload');
     await swPage.locator('#applyUpdateBtn').click();
-    await swPage.waitForFunction(() => !!document.querySelector('script[src*="3.4.2"]'));
+    await swPage.waitForFunction(() => !!document.querySelector('script[src*="4.0.1"]'));
     assert.equal(await swPage.locator('html').getAttribute('data-theme'), 'light');
     assert.equal(await swPage.evaluate(() => JSON.parse(localStorage.getItem('thotube_playlist')).length), 1);
     assert.equal(swLoads, 2, 'only explicit updates reload');

@@ -46,3 +46,11 @@ Phiên bản mới hiển thị gợi ý sẵn có ngay và chỉ tải YouTube 
 - Nút xoay dùng CSS, dành khoảng trống cho nút thoát và không yêu cầu khoá hướng hệ thống.
 - Playwright Chromium và WebKit Windows qua smoke với nguồn mô phỏng, gồm cuộn, xoay, giữ iframe, cập nhật SW. Bốn kiểm thử Node đạt. Chromium qua kiểm thử ngoại tuyến và MP3. WebKit Windows thiếu AudioContext và từ chối mẫu phát cục bộ. Chưa thử trên iPhone thật.
 - Chờ duyệt trước khi hợp nhất và phát hành Worker.
+
+## Tho Tube Premium iOS 4.0.0
+
+- Kế thừa bản sửa 3.4.1, thêm tuỳ chọn OLED, điều hướng, lọc trực tiếp ở Trang chủ và ẩn Shorts được nguồn đánh dấu hoặc có #shorts trong đề xuất. Vuốt tiêu đề xuống để thu nhỏ. Tệp JSON chỉ xuất bảy tùy chọn và chế độ sáng tối.
+- Karaoke tìm bản phối theo tên và tone. Hàng chờ nằm trong bộ nhớ phiên, ưu tiên trước danh sách lưu. Khi bài kết thúc, trình phát có thể yêu cầu chạm để phát tiếp. EQ và đổi tông trực tiếp chỉ dùng cho tệp cá nhân.
+- Đã đối chiếu cách chia nhóm cài đặt và xử lý cử chỉ trong YTLite.x, Settings.x tại https://github.com/dayanch96/YTLite và các tài nguyên WebView đóng gói trong KaraTool 2.76. Không tích hợp mã bên thứ ba từ hai dự án này.
+- Kiểm thử mô phỏng Chromium và WebKit Windows với nguồn video giả lập, kiểm tra phiên HTTPS, cập nhật, xoay, vuốt thu nhỏ, hàng chờ, khôi phục tùy chọn. Bốn bài kiểm thử Node đạt. Chromium qua kiểm tra MP3 và phát ngoại tuyến. WebKit Windows thiếu AudioContext và không giải mã mẫu phát cục bộ. Chưa kiểm tra iPhone thật, PiP và phát nền trên thiết bị.
+- Giữ nguyên Worker, D1, cơ chế xác thực, cookie và trang quản trị. Không chạy lại lệnh tạo mã hoặc cập nhật cơ sở dữ liệu.
