@@ -100,3 +100,10 @@ Cloudflare đã tự chạy lúc 22:30 ngày 29/12/2026 giờ Việt Nam trên 4
 - Tách lỗi từng truy vấn tìm kiếm. Ưu tiên đường trực tiếp cho mục Live. Khi bộ lọc Live của nguồn lỗi, Worker chỉ dùng kết quả có cờ đang phát. Không lấy video cũ trong D1 thay cho Live.
 - Tra chi tiết bằng ID chính xác rồi dùng YouTube oEmbed khi cần. Giữ chẩn đoán nguồn chính và công bố nguồn được dùng trong lần quét mới. Trình duyệt thử Worker trước trong 30 giây khi đường trực tiếp lỗi.
 - 10 bài kiểm thử đạt, gồm lỗi 403, 502, ID không khớp, lọc Live. Chromium và WebKit qua luồng trang chủ, tìm kiếm, thu nhỏ, xoay, ngoại tuyến và cập nhật. Chưa thử iPhone thật.
+
+### 4.1.7 · Giảm phụ thuộc vào nguồn trả 403
+
+- Cấu hình SEARCH_SOURCE=rss dùng 14 kênh RSS và D1 cho tìm kiếm dự phòng. Ưu tiên dữ liệu đã lưu cho chi tiết, dùng YouTube oEmbed nếu chưa có. Trình duyệt tiếp tục tìm kiếm diện rộng với nhà cung cấp hiện tại, tạm tránh nguồn này 60 giây khi thấy HTTP 403 hoặc 429. Xu hướng và Live vẫn cần dữ liệu trực tuyến.
+- Trạng thái searchSource=rss-index đo số nhóm có kết quả mới trong lần quét. Không chứng minh nguồn tìm kiếm diện rộng hoạt động. Kho dự phòng có giới hạn. Không lưu truy vấn người dùng vào D1.
+- Chặn mục có cờ quảng cáo hoặc tiêu đề bán hàng ở các luồng đề xuất và tìm kiếm, không đưa lại khi danh sách ngắn. Không can thiệp quảng cáo trong YouTube IFrame.
+- Kiểm thử 11 bài, Chromium và WebKit, Wrangler dry-run. D1 mô phỏng cục bộ và dữ liệu thật trả 225 mục, 26 karaoke, 30 nhạc trẻ, 17 bolero. Truy vấn phim tài liệu không có trong kho dự phòng. Chưa thử iPhone thật.

@@ -9,6 +9,7 @@ run_worker_first = true
 
 [vars]
 PUBLIC_ACCESS = "true"
+SEARCH_SOURCE = "rss"
 INVIDIOUS_ORIGINS = "https://yt.chocolatemoo53.com"
 
 [triggers]

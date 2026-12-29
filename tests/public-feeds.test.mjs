@@ -14,7 +14,7 @@ test('4.1 public app and legacy links work without a code DB', async () => {
   }
   const version=await call('/session');
   assert.equal(version.status,204);
-  assert.equal(version.headers.get('x-thotube-version'),'4.1.6');
+  assert.equal(version.headers.get('x-thotube-version'),'4.1.7');
   assert.equal((await call('/api/feed?action=search&upstream=https://untrusted.example')).status,400);
 });
 
@@ -169,4 +169,41 @@ test('one failed search cannot disable live results or promote old videos',async
   assert.equal(live.headers.get('x-thotube-source'),'live-filtered');
   assert.deepEqual((await live.json()).map(v=>v.videoId),['12345678901']);
   assert.equal((await (await call('sport')).json()).length,2);
+});
+
+test('RSS index stays usable without blocked search or detail endpoints and reports stale batches',async t=>{
+  const rows=new Map();
+  const env={PUBLIC_ACCESS:'true',SEARCH_SOURCE:'rss', INVIDIOUS_ORIGINS:'https://legacy.example',
+    FEEDS:{prepare:()=>({bind:(name,body,updated)=>({
+      run:()=>rows.set(name,{body,updated}),first:()=>rows.get(name)
+    })})}};
+  const read=path=>worker.fetch(new Request('https://local.example'+path),env);
+  const original=global.fetch;
+  t.after(()=>{global.fetch=original});
+  let blocked=0,offline=false;
+  global.fetch=async input=>{
+    const u=new URL(input);
+    if(u.pathname==='/api/v1/trending')return Response.json([{title:'Popular',videoId:'12345678901'}]);
+    if(u.pathname==='/oembed')return Response.json({provider_name:'YouTube',type:'video',title:'New'});
+    if(u.pathname==='/feeds/videos.xml')return offline ? new Response(null,{status:503}):
+      new Response('<entry><yt:videoId>abc12345678</yt:videoId><title>Nhạc trẻ · Bolero trữ tình · Karaoke beat chuẩn</title><name>Kênh</name></entry>');
+    blocked++;
+    return new Response(null,{status:403});
+  };
+  await worker.scheduled({scheduledTime:Date.now()},env);
+  const h=await (await read('/api/health')).json();
+  assert.equal(h.channels,14);
+  assert.equal(h.searchSource,'rss-index');
+  assert.equal(h.searches,3);
+  assert.equal(h.videoSource,'oembed');
+  const catalog=await read('/api/feed?action=search&q=nhac+tre+moi+nhat');
+  assert.equal(catalog.headers.get('x-thotube-source'),'catalog');
+  assert.equal((await catalog.json())[0].videoId,'abc12345678');
+  const details=await read('/api/feed?action=video&id=yyyyyyyyyyy');
+  assert.equal(details.headers.get('x-thotube-source'),'oembed');
+  offline=true;
+  await worker.scheduled({},env);
+  assert.equal((await (await read('/api/health')).json()).searches,0);
+  assert.equal((await (await read('/api/feed?action=search&q=karaoke')).json()).length,1);
+  assert.equal(blocked,0);
 });

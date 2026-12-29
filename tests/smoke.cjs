@@ -23,8 +23,8 @@ const server = createServer(async (req, res) => {
   try {
     let body = await readFile(join(root, rel));
     // Emulate the next complete release on the same URL for the SW upgrade test.
-    if (version !== '4.1.6' && ['sw.js', 'app.js', 'media-tools.js', 'index.html'].includes(rel)) {
-      body = body.toString('utf8').replaceAll('4.1.6', version);
+    if (version !== '4.1.7' && ['sw.js', 'app.js', 'media-tools.js', 'index.html'].includes(rel)) {
+      body = body.toString('utf8').replaceAll('4.1.7', version);
     }
     res.writeHead(200, { 'Content-Type': mime[extname(rel)], 'Cache-Control': 'no-store', Connection: 'close' }).end(body);
   } catch (_) { res.writeHead(404).end(); }
@@ -77,7 +77,7 @@ function youtubeFixture() {
 const fixture = '(' + youtubeFixture.toString() + ')()';
 
 async function smoke(engine, url) {
-  version = '4.1.6';
+  version = '4.1.7';
   const browser = await engine.launch(engine === chromium && process.env.CHROMIUM_PATH
     ? { executablePath: process.env.CHROMIUM_PATH } : {});
   try {
@@ -256,6 +256,14 @@ async function smoke(engine, url) {
       {videoId:'short',title:'Short',isShort:true}, {videoId:'live',title:'Live',isLive:true},
       {videoId:'normal',title:'Regular',lengthSeconds:45}
     ]).map(it => it.videoId)), ['normal']);
+    assert.deepEqual(await page.evaluate(() => {
+      const engine = window.ThoTubeFeedEngine;
+      const items = [{videoId:'abcdefghijk',title:'[Sponsored] Shop'},
+        {videoId:'abcdefghij2',title:'Music',isAd:true},
+        {videoId:'abcdefghij3',title:'Regular concert'}];
+      return [engine.allocateSmartFeed(items).map(v=>v.videoId),
+        items.map(engine.normalizeItem).filter(Boolean).map(v=>v.videoId)];
+    }), [['abcdefghij3'],['abcdefghij3']]);
     await page.locator('#pref-karaokeTab').check();
     await page.locator('#pref-toolsFirst').check();
     await page.locator('[data-tab=karaoke]').waitFor();
@@ -445,12 +453,12 @@ async function smoke(engine, url) {
     await swPage.goto(url, {waitUntil:'domcontentloaded'});
     await swPage.waitForFunction(() => !!navigator.serviceWorker.controller, null, { polling: 200 });
     assert.equal(swLoads, 1, 'first service worker install must not reload');
-    version = '4.1.7';
+    version = '4.1.8';
     await swPage.evaluate(async () => (await navigator.serviceWorker.getRegistration()).update());
     await swPage.locator('#updateBanner').waitFor();
     assert.equal(swLoads, 1, 'a pending update must not reload');
     await swPage.locator('#applyUpdateBtn').click();
-    await swPage.waitForFunction(() => !!document.querySelector('script[src*="4.1.7"]'));
+    await swPage.waitForFunction(() => !!document.querySelector('script[src*="4.1.8"]'));
     assert.equal(await swPage.locator('html').getAttribute('data-theme'), 'light');
     assert.equal(await swPage.evaluate(() => JSON.parse(localStorage.getItem('thotube_playlist')).length), 1);
     assert.equal(swLoads, 2, 'only explicit updates reload');
