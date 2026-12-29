@@ -1,6 +1,5 @@
-// Loopback HTTPS ensures WebKit sends its real HttpOnly cookies to the test Worker.
+// Loopback HTTPS checks the public deployment without cookies or a code database.
 const assert = require('node:assert/strict');
-const crypto = require('node:crypto');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { chromium, webkit } = require('playwright');
@@ -9,10 +8,8 @@ const https = require('node:https');
 const os = require('node:os');
 const root = path.resolve(__dirname, '../activation/.app');
 const types = { js: 'text/javascript', css: 'text/css', html: 'text/html', png: 'image/png', webmanifest: 'application/manifest+json', woff2: 'font/woff2' };
-const session = crypto.randomBytes(32).toString('hex');
-const sessionHash = crypto.createHash('sha256').update(session).digest('hex');
 const env = {
-  DB: { prepare: () => ({ bind: value => ({ first: async () => value === sessionHash ? { slot: 1 } : null }) }) },
+  PUBLIC_ACCESS: "true",
   ASSETS: { async fetch(request) {
     let file = new URL(request.url).pathname;
     if (file === '/') file = '/index.html';
@@ -47,17 +44,10 @@ async function check(engine, worker) {
       if (route.request().resourceType() === 'fetch') errors.push('Unexpected external fetch');
       return route.abort();
     });
-    await p.goto(base + '/activate');
-    for (const [width, height] of [[320,568],[390,844],[844,390],[1440,900]]) {
-      await p.setViewportSize({width, height});
-      const button = await p.locator('button').boundingBox();
-      assert.ok(button.y + button.height <= height, 'Activation button outside viewport ' + width);
-      assert.ok((await p.locator('summary').boundingBox()).height >= 44);
-      assert.equal(await p.evaluate(() => document.documentElement.scrollWidth), width);
-    }
     await p.setViewportSize({width:390,height:844});
-    await ctx.addCookies([{ name:'__Host-thotube_session', value:session, url:base + '/', secure:true, httpOnly:true, sameSite:'Lax' }]);
-    await p.goto(base);
+    await p.goto(base + '/activate');
+    assert.equal(p.url(),base+'/');
+    assert.equal((await ctx.cookies()).length,0);
     await p.locator('.video-card-title').first().filter({ hasText: 'QA' }).waitFor();
     assert.deepEqual(calls[0], ['trending', 200]);
     await p.locator('#toggleSearchBtn').click();
@@ -66,7 +56,7 @@ async function check(engine, worker) {
     await p.waitForFunction(() => !document.querySelector('#feedSection').hasAttribute('aria-busy'));
     assert.ok(calls.some(([kind, status]) => kind === 'search' && status === 200));
     assert.deepEqual(errors, []);
-    console.log(engine.name(), 'activation layout, authenticated home and search passed');
+    console.log(engine.name(), 'public home, legacy redirect and search without activation passed');
   } finally {
     await browser.close();
     server?.close();

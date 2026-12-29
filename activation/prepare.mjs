@@ -21,7 +21,7 @@ for (const file of ['app.js', 'media-tools.js', 'mp3-worker.js', 'styles.css', '
 
 const html = await readFile(join(root, 'index.html'), 'utf8');
 await writeFile(join(stage, 'index.html'), html.replace('</head>', startupLinks + '\n  <script defer src="/session-guard.js"></script>\n</head>'));
-await copyFile(join(current, 'session-guard.js'), join(stage, 'session-guard.js'));
+await copyFile(join(current, 'version-check.js'), join(stage, 'session-guard.js'));
 const offlinePage = (await readFile(join(current, 'offline.html'), 'utf8')).replaceAll('\r\n', '\n');
 const script = offlinePage.split('<script>')[1].split('</script>')[0];
 const hash = createHash('sha256').update(script).digest('base64');

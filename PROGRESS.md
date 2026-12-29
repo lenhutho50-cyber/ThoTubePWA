@@ -40,3 +40,23 @@ Phiên bản mới hiển thị gợi ý sẵn có ngay và chỉ tải YouTube 
 
 - Chromium phát tệp cục bộ trong kiểm thử. Windows WebKit từ chối cùng tệp trên một trang tối giản, nên lượt WebKit kiểm tra luồng chọn tệp và trạng thái lỗi. Chưa xác minh giải mã tệp, PiP và 60 FPS trên iPhone thật.
 - Service Worker V3 chỉ chủ động reload khi người dùng bấm cập nhật. Một tab còn chạy JavaScript V2 vẫn có thể áp dụng hành vi reload của V2 trong lần chuyển phiên bản đầu tiên.
+## iOS PWA 3.4.1
+
+- Cuộn gần cuối danh sách tự hiện tối đa 12 mục tiếp theo. Trang chủ có thêm tối đa ba truy vấn gợi ý theo chủ đề khi hết danh sách. Loại video trùng ID, giữ nút tải thêm và huỷ yêu cầu khi chuyển danh mục.
+- Nút xoay dùng CSS, dành khoảng trống cho nút thoát và không yêu cầu khoá hướng hệ thống.
+- Playwright Chromium và WebKit Windows qua smoke với nguồn mô phỏng, gồm cuộn, xoay, giữ iframe, cập nhật SW. Bốn kiểm thử Node đạt. Chromium qua kiểm thử ngoại tuyến và MP3. WebKit Windows thiếu AudioContext và từ chối mẫu phát cục bộ. Chưa thử trên iPhone thật.
+- Chờ duyệt trước khi hợp nhất và phát hành Worker.
+
+## Tho Tube Premium iOS 4.0.0
+
+- Kế thừa bản sửa 3.4.1, thêm tuỳ chọn OLED, điều hướng, lọc trực tiếp ở Trang chủ và ẩn Shorts được nguồn đánh dấu hoặc có #shorts trong đề xuất. Vuốt tiêu đề xuống để thu nhỏ. Tệp JSON chỉ xuất bảy tùy chọn và chế độ sáng tối.
+- Karaoke tìm bản phối theo tên và tone. Hàng chờ nằm trong bộ nhớ phiên, ưu tiên trước danh sách lưu. Khi bài kết thúc, trình phát có thể yêu cầu chạm để phát tiếp. EQ và đổi tông trực tiếp chỉ dùng cho tệp cá nhân.
+- Đã đối chiếu cách chia nhóm cài đặt và xử lý cử chỉ trong YTLite.x, Settings.x tại https://github.com/dayanch96/YTLite và các tài nguyên WebView đóng gói trong KaraTool 2.76. Không tích hợp mã bên thứ ba từ hai dự án này.
+- Kiểm thử mô phỏng Chromium và WebKit Windows với nguồn video giả lập, kiểm tra phiên HTTPS, cập nhật, xoay, vuốt thu nhỏ, hàng chờ, khôi phục tùy chọn. Bốn bài kiểm thử Node đạt. Chromium qua kiểm tra MP3 và phát ngoại tuyến. WebKit Windows thiếu AudioContext và không giải mã mẫu phát cục bộ. Chưa kiểm tra iPhone thật, PiP và phát nền trên thiết bị.
+- Giữ nguyên Worker, D1, cơ chế xác thực, cookie và trang quản trị. Không chạy lại lệnh tạo mã hoặc cập nhật cơ sở dữ liệu.
+
+## Tho Tube iOS 4.1.0 · Công khai
+
+- Bao gồm 4.0 và 3.4.1. Bỏ bước nhập mã và chuyển /activate về /. Worker công khai không có binding tới DB mã cũ. Không thay đổi trang quản trị, tên miền, đường dẫn, IndexedDB hay bộ nhớ cục bộ.
+- Tự kiểm tra mỗi 30 phút và khi có yêu cầu. Kho dự phòng thotube-feed-v41 chỉ chứa dữ liệu công khai. Thử nguồn kế tiếp khi lỗi, tạm ngừng gọi nguồn lỗi 30 giây trong tiến trình, chỉ dùng bản dự phòng tối đa 7 ngày. /api/health báo trạng thái kiểm tra định kỳ. Không thay thế trình phát YouTube.
+- Kiểm thử định kỳ hàng tuần trên GitHub. Trước phát hành, 6 bài Node, Chromium và WebKit Windows qua kiểm thử truy cập không mã, tìm kiếm và smoke. Bài ngoại tuyến và MP3 qua Chromium, WebKit Windows không có đủ khả năng giải mã. Chưa thử thiết bị iOS thật.

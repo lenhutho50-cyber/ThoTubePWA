@@ -1225,7 +1225,7 @@ body.in-app-fullscreen .player-stage {
   body.force-landscape .player-stage {
     position: absolute;
     left: 50%;
-    top: calc(50% + (var(--top-safe) - var(--bot-safe)) / 2);
+    top: calc(50% + (var(--top-safe) + var(--fullscreen-toolbar) - var(--bot-safe)) / 2);
     width: calc(var(--vvh, 100dvh) - var(--top-safe) - var(--bot-safe) - var(--fullscreen-toolbar));
     height: calc(var(--vvw, 100vw) - var(--left-safe) - var(--right-safe));
     transform: translate(-50%, -50%) rotate(90deg);
@@ -2311,4 +2311,48 @@ body::-webkit-scrollbar,
 .reduce-effects :is(.bottom-nav,.glass-panel,.mini-player-bar,.sub-sheet) {
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
+}
+
+/* Premium 4 · preferences and karaoke */
+html.oled { --bg: #000; --surface: #101010; --surface-2: #1d1d1d; --nav-bg: #000; }
+html.oled :is(body,.app-shell,.top-bar,.chips-bar,.main-content,.video-card,.watch-section) { background-color:#000; }
+html.oled .bottom-nav { background:#090909; }
+.swipe-title { touch-action:pan-x; -webkit-user-select:none; user-select:none; }
+#openSettingsFromSheet { min-height:44px; color:var(--text); }
+#subModal:has(.v4-options) .sub-modal-body { overflow-y:auto; min-height:0; padding-bottom:max(16px,var(--bot-safe)); }
+.v4-options h3 { margin:10px 0; font-size:15px; }
+.v4-options p { color:var(--muted); font-size:13px; line-height:1.5; }
+#preferenceRows { border:1px solid var(--border); border-radius:16px; padding:0 14px; background:var(--surface); }
+#preferenceRows label { font-size:14px; display:flex; align-items:center; justify-content:space-between; min-height:50px; gap:12px; }
+#preferenceRows label+label { border-top:1px solid var(--border); }
+#preferenceRows input { appearance:none; -webkit-appearance:none; background:#78788077; width:44px; height:26px; flex:none; border-radius:20px; margin:0; padding:3px; }
+#preferenceRows input::before { content:""; display:block; width:20px; height:20px; background:white; border-radius:50%; box-shadow:0 1px 3px #0003; }
+#preferenceRows input:checked { background:#e33243; }
+#preferenceRows input:checked::before { transform:translateX(18px); }
+.v4-options button { flex:1; min-height:44px; }
+.v4-options + details summary { padding:12px 0; cursor:pointer; }
+.v4-options + details > :not(summary) { margin-block:12px; }
+#singBtn { background:#d52438; color:white; }
+#dualPane { border:0; background:var(--bg); }
+#dualPane .dual-pane-header { color:var(--text); background:transparent; font-size:16px; }
+#dualSearchInput { min-width:0; font-size:16px; min-height:44px; background:var(--surface); }
+#singModes { display:flex; overflow-x:auto; padding:4px 12px 12px; gap:7px; }
+#singModes button,#singQueue button,.sing-add { border:0; font:inherit; font-size:13px; font-weight:600; color:var(--text); background:var(--surface-2); border-radius:14px; padding:0 12px; min-height:40px; white-space:nowrap; }
+#singModes [aria-pressed=true] { color:var(--bg); background:var(--text); }
+#singQueue:not([hidden]) { display:flex; gap:8px; padding:10px; align-items:center; border-radius:14px; background:var(--surface); margin:0 12px 12px; }
+#singQueue span { flex:1; min-width:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; font-size:13px; }
+#singQueue button:first-child { background:#d52438; color:white; }
+#dualResults .dual-item { padding:6px 0; }
+#dualResults .dual-item-title { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; overflow-wrap:anywhere; }
+#dualResults .dual-item-sub { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+#dualResults .dual-item img { width:28%; }
+@media (orientation:portrait) and (min-height:600px) {
+  body.watching:has(#dualPane:not(.hidden)) :is(.chips-bar,.install-banner) { display:none; }
+  body.watching:has(#dualPane:not(.hidden)) .watch-title { display:-webkit-box; -webkit-line-clamp:1; -webkit-box-orient:vertical; overflow:hidden; overflow-wrap:anywhere; min-width:0; }
+  body.watching:has(#dualPane:not(.hidden)) .watch-top-btns { flex:none; }
+  body.watching:has(#dualPane:not(.hidden)) .watch-meta { padding-block:6px; }
+  body.watching:has(#dualPane:not(.hidden)) .watch-section .live-chat-panel { display:none; }
+  body:not(.in-app-fullscreen) .main-content:has(#dualPane:not(.hidden)) .watch-section:not(.is-mini) { position:sticky; top:0; z-index:10; }
+  body:not(.in-app-fullscreen) .main-content:has(#dualPane:not(.hidden)) .watch-section:not(.is-mini) .watch-meta :is(.watch-subline,.watch-quick-actions) { display:none; }
+  body:not(.in-app-fullscreen) #dualPane { scroll-margin-top:calc(max(200px,56.25vw) + 62px); }
 }

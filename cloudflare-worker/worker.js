@@ -146,6 +146,7 @@ function videoMetadata(item) {
   const nowSec = Math.floor(Date.now() / 1000);
   const suspiciousZeroPub = pub !== null && Math.abs(nowSec - pub) < 900 && (!result.viewCount || result.viewCount === 0);
   if (pub !== null && !suspiciousZeroPub) result.published = pub;
+  if (item.isShort === true || item.type === 'shorts') result.isShort = true;
   result.isLive = item.liveNow === true || item.isLive === true;
   return result;
 }
