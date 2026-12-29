@@ -23,8 +23,8 @@ const server = createServer(async (req, res) => {
   try {
     let body = await readFile(join(root, rel));
     // Emulate the next complete release on the same URL for the SW upgrade test.
-    if (version !== '4.1.3' && ['sw.js', 'app.js', 'media-tools.js', 'index.html'].includes(rel)) {
-      body = body.toString('utf8').replaceAll('4.1.3', version);
+    if (version !== '4.1.4' && ['sw.js', 'app.js', 'media-tools.js', 'index.html'].includes(rel)) {
+      body = body.toString('utf8').replaceAll('4.1.4', version);
     }
     res.writeHead(200, { 'Content-Type': mime[extname(rel)], 'Cache-Control': 'no-store', Connection: 'close' }).end(body);
   } catch (_) { res.writeHead(404).end(); }
@@ -77,11 +77,11 @@ function youtubeFixture() {
 const fixture = '(' + youtubeFixture.toString() + ')()';
 
 async function smoke(engine, url) {
-  version = '4.1.3';
+  version = '4.1.4';
   const browser = await engine.launch(engine === chromium && process.env.CHROMIUM_PATH
     ? { executablePath: process.env.CHROMIUM_PATH } : {});
   try {
-    const ctx = await browser.newContext({ ...devices['iPhone 15'], colorScheme: 'dark', serviceWorkers: 'block' });
+    const ctx = await browser.newContext({ ...devices['iPhone 17'], colorScheme: 'dark', serviceWorkers: 'block' });
     const page = await ctx.newPage();
     page.setDefaultTimeout(7500);
     page.setDefaultNavigationTimeout(10000);
@@ -139,6 +139,14 @@ async function smoke(engine, url) {
     console.log(engine.name() + ': category passed');
     await page.locator('#toggleSearchBtn').click();
     const search = page.locator('#searchInput');
+    assert.equal(await page.locator('#iosInstallBanner, .install-banner').count(), 0);
+    const clear = page.locator('#clearSearchBtn');
+    assert.ok(await clear.isHidden());
+    await search.fill('test');
+    await clear.click();
+    assert.equal(await search.inputValue(), '');
+    assert.ok(await clear.isHidden());
+    assert.ok(await search.evaluate(el => el === document.activeElement));
     await search.fill('slow');
     await search.press('Enter');
     await search.fill('fast');
@@ -179,7 +187,7 @@ async function smoke(engine, url) {
     if (process.env.THOTUBE_QA_SCREENSHOTS) await page.screenshot({path: join(process.env.THOTUBE_QA_SCREENSHOTS, engine.name() + '-landscape.png'),timeout:4000});
     await page.locator('#exitFullscreenBtn').click();
     const portrait = page.viewportSize();
-    await page.setViewportSize({ width: portrait.height, height: portrait.width });
+    await page.setViewportSize(devices['iPhone 17 landscape'].viewport);
     await page.locator('body.in-app-fullscreen').waitFor();
     await page.setViewportSize(portrait);
     await page.locator('#exitFullscreenBtn').waitFor({state:'hidden'});
@@ -189,7 +197,7 @@ async function smoke(engine, url) {
     await page.locator('#watchLyricsBtn').click();
     await page.getByText('Một câu hát', { exact: false }).waitFor();
     await page.locator('#closeSubModalBtn').click();
-    await page.setViewportSize({width:393,height:852});
+    await page.setViewportSize(portrait);
     await page.locator('#singBtn').click();
     await page.locator('[data-tone="karaoke tone nam"]').click();
     await page.locator('.sing-add').nth(3).click();
@@ -341,12 +349,12 @@ async function smoke(engine, url) {
     await swPage.goto(url, {waitUntil:'domcontentloaded'});
     await swPage.waitForFunction(() => !!navigator.serviceWorker.controller, null, { polling: 200 });
     assert.equal(swLoads, 1, 'first service worker install must not reload');
-    version = '4.1.4';
+    version = '4.1.5';
     await swPage.evaluate(async () => (await navigator.serviceWorker.getRegistration()).update());
     await swPage.locator('#updateBanner').waitFor();
     assert.equal(swLoads, 1, 'a pending update must not reload');
     await swPage.locator('#applyUpdateBtn').click();
-    await swPage.waitForFunction(() => !!document.querySelector('script[src*="4.1.4"]'));
+    await swPage.waitForFunction(() => !!document.querySelector('script[src*="4.1.5"]'));
     assert.equal(await swPage.locator('html').getAttribute('data-theme'), 'light');
     assert.equal(await swPage.evaluate(() => JSON.parse(localStorage.getItem('thotube_playlist')).length), 1);
     assert.equal(swLoads, 2, 'only explicit updates reload');
