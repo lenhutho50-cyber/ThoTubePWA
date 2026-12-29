@@ -15,7 +15,7 @@
   <link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon.png?v=2" />
   <link rel="icon" type="image/png" sizes="48x48" href="./icons/favicon.png?v=2" />
   <script>try{const t=localStorage.getItem('thotube_theme');if(t==='light'||t==='dark')document.documentElement.dataset.theme=t}catch{}</script>
-  <link rel="stylesheet" href="./styles.css?v=4.1.7" />
+  <link rel="stylesheet" href="./styles.css?v=4.2.0" />
 </head>
 <body>
   <div id="app" class="app-shell">
@@ -70,9 +70,12 @@
     <!-- Category Chips (Home view) -->
     <div id="chipsBar" class="chips-bar" role="group" aria-label="Danh mục">
       <button class="chip active" data-cat="home" type="button">Tất cả</button>
+      <button id="libraryShortcut" type="button" class="chip" aria-haspopup="dialog">
+        <svg aria-hidden="true" viewBox="0 0 24 24" width="17" height="17" fill="currentColor"><path d="M9 5v11.1A4 4 0 1 0 11 19V9l9-2V2z"/></svg>Nhạc của tôi
+      </button>
+      <button class="chip" data-cat="karaoke" type="button">Karaoke</button>
       <button class="chip" data-cat="music" type="button">Âm nhạc</button>
       <button class="chip" data-cat="live" type="button">● Trực tiếp</button>
-      <button class="chip" data-cat="karaoke" type="button">Karaoke</button>
       <button class="chip" data-cat="nhactre" type="button">Nhạc trẻ</button>
       <button class="chip" data-cat="bolero" type="button">Bolero</button>
     </div>
@@ -87,6 +90,23 @@
         <div class="player-sticky-wrap">
           <div id="playerStage" class="player-stage" data-aspect="16:9">
             <div id="ytPlayerMount" class="player-layer hidden"></div>
+            <div id="audioDeck" class="hidden">
+              <div class="deck-art" aria-hidden="true"></div>
+              <div class="deck-body">
+                <span id="deckIndex"></span>
+                <strong id="deckTitle"></strong>
+                <div class="deck-controls">
+                  <button id="deckPrev" type="button" aria-label="Bài trước"><svg viewBox="0 0 24 24"><path d="M5 4h3v16H5zM20 4L8 12l12 8z"/></svg></button>
+                  <button id="deckPlay" type="button" aria-label="Phát"><svg viewBox="0 0 24 24"><path d="M6 3v18l15-9z"/></svg></button>
+                  <button id="deckNext" type="button" aria-label="Bài tiếp theo"><svg viewBox="0 0 24 24"><path d="M16 4h3v16h-3zM4 4v16l12-8z"/></svg></button>
+                </div>
+              </div>
+              <div class="deck-progress">
+                <span id="deckElapsed">0:00</span>
+                <input id="deckSeek" aria-label="Tua bài hát" type="range" min="0" step="0.1" max="1" value="0" disabled />
+                <span id="deckDuration">0:00</span>
+              </div>
+            </div>
             <video id="nativeVideoPlayer" class="player-layer hidden" playsinline webkit-playsinline preload="metadata" controls></video>
 
           </div>
@@ -116,7 +136,19 @@
           </div>
           <div id="watchSubline" class="watch-subline">Tho Tube</div>
 
+          <div id="localTools" class="hidden">
+            <div class="practice-row">
+              <button id="practiceLoop" type="button">Lặp A–B</button>
+              <button type="button" data-tool="pitch">Tông</button>
+              <button type="button" data-tool="speed">Tốc độ</button>
+              <button type="button" data-tool="eq">EQ</button>
+              <button type="button" data-tool="vocal" aria-pressed="false">Giảm giọng</button>
+            </div>
+            <div id="loopNote" role="status" class="hidden"></div>
+            <button id="localListBtn" type="button"><span>Danh sách hát</span><strong id="localNextTitle"></strong><span aria-hidden="true">›</span></button>
+          </div>
           <div class="watch-quick-actions">
+            <a class="action-pill hidden" id="watchOfficial" target="_blank" rel="noopener noreferrer">Mở YouTube ↗</a>
             <button id="watchLiveChatBtn" class="live-chat-trigger" type="button">
               <span class="live-dot"></span>
               <span id="watchLiveChatLabel">Thanh chat trực tiếp</span>
@@ -422,7 +454,7 @@
     <div id="toast" class="toast hidden"></div>
   </div>
 
-  <script defer src="./media-tools.js?v=4.1.7"></script>
-  <script defer src="./app.js?v=4.1.7"></script>
+  <script defer src="./media-tools.js?v=4.2.0"></script>
+  <script defer src="./app.js?v=4.2.0"></script>
 </body>
 </html>
