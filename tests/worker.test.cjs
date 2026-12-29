@@ -37,7 +37,7 @@ test('Worker validates requests, limits metadata and isolates cached responses',
     assert.deepEqual(await valid.json(), [{videoId: 'aaaaaaaaaaa', title: 'Tho Tube test', isLive: true}]);
     assert.equal(calls[0].url.origin, 'https://yt.chocolatemoo53.com');
     assert.equal(calls[0].url.searchParams.get('features'), 'live');
-    assert.equal(calls[0].init.redirect, 'error');
+    assert.equal(calls[0].init.redirect, 'manual');
     await Promise.all(tasks);
     assert.equal((await worker.fetch(request('?action=search&q=nhac&features=live'), {}, ctx)).status, 200);
     assert.equal(calls.length, 1, 'canonical request served from cache');

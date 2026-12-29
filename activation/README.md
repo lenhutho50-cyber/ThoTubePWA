@@ -2,7 +2,15 @@
 
 Bản hiện tại dùng PUBLIC_ACCESS=true. /activate chuyển về trang chủ, /session thông báo phiên bản cho cả ứng dụng đã cài. Worker công khai chỉ có binding FEEDS cho thotube-feed-v41. Trang quản trị và dữ liệu 20 mã được giữ riêng, không tham gia cấp quyền cho 4.1.
 
-Cloudflare chạy checkFeeds mỗi 30 phút UTC. /api/health hiển thị lần chạy gần nhất, kết quả kiểm tra Trang chủ, tìm kiếm, chi tiết video và số kênh RSS hoạt động. Nếu checkedAt cũ hơn một giờ hãy kiểm tra Cron Triggers. Mỗi yêu cầu tự kiểm tra dữ liệu nhận được, thử lần lượt các nguồn HTTPS trong INVIDIOUS_ORIGINS rồi tra danh mục dự phòng tối đa bảy ngày. Không lưu truy vấn người dùng vào D1. Kho này chỉ có thông tin video công khai, không bảo đảm đủ kết quả hay phát được video. Không dùng bản ghi cũ cho livestream.
+Cloudflare chạy checkFeeds mỗi 30 phút UTC. /api/health hiển thị lần chạy gần nhất, kết quả kiểm tra Trang chủ, tìm kiếm, chi tiết video và số kênh RSS hoạt động. Trường scheduler có các giá trị sau.
+
+- unverified khi chưa có dấu thời gian của Cron Trigger. Lần nạp tay không chứng minh lịch chạy tự động.
+- on-time khi lần tự chạy gần nhất cách hiện tại tối đa 40 phút.
+- late khi trễ quá 10 phút so với lịch 30 phút. Kiểm tra mục Triggers và nhật ký Worker.
+
+lastScheduledAt và checkedAt dùng mili giây Unix. recordedRuns và missedIntervals tính trên tối đa 48 lần chạy gần đây. recent cho biết bốn lần gần nhất. Đánh giá tình trạng từng nguồn qua home, searches (tối đa 3), video, channels (tối đa 5), failures và số video dự phòng khác nhau available. Lịch chạy đúng giờ vẫn có thể gặp lỗi ở từng nguồn. Dữ liệu cũ của riêng nhóm gặp lỗi chỉ được giữ tới 7 ngày từ lần lấy thành công.
+
+Mỗi yêu cầu tự kiểm tra dữ liệu nhận được, thử lần lượt các nguồn HTTPS trong INVIDIOUS_ORIGINS rồi tra danh mục dự phòng tối đa bảy ngày. Không lưu truy vấn người dùng vào D1. Kho này chỉ có thông tin video công khai, không bảo đảm đủ kết quả hay phát được video. Không dùng bản ghi cũ cho livestream.
 
 Khi cài mới, tạo bảng feed_state theo feed-schema.sql trong DB riêng. Chạy node activation/prepare.mjs rồi triển khai với activation/wrangler.toml. Giữ nguyên URL. Có thể khôi phục phiên bản Worker trước trong Cloudflare khi gặp lỗi, lưu ý bản 3.4.0 yêu cầu mã cũ.
 

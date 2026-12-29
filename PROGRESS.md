@@ -65,3 +65,9 @@ Phiên bản mới hiển thị gợi ý sẵn có ngay và chỉ tải YouTube 
 
 - Khi máy chủ chỉ có danh mục dự phòng, thử lấy dữ liệu trực tuyến từ trình duyệt trước khi hiển thị danh mục. Ghi nhớ đường kết nối trực tiếp hoạt động trong 5 phút. Kiểm thử Chromium và WebKit mô phỏng hai trường hợp nguồn trực tiếp hoạt động và mất cả hai kết nối.
 - Gỡ thông báo kích hoạt khỏi liên kết GitHub Pages và cài đặt.
+
+### 4.1.2 · Theo dõi API
+
+- Tái hiện lỗi tùy chọn chuyển hướng bị từ chối trong Worker chạy bằng Wrangler. Dùng manual và loại mọi phản hồi ngoài 2xx trước khi đọc JSON hoặc RSS. Thử lại trên môi trường Worker cục bộ có D1 riêng, kiểm tra thành công Trang chủ, ba truy vấn tìm kiếm, chi tiết video và năm kênh RSS.
+- Tách lịch sử tự chạy với dữ liệu khởi tạo, lưu tối đa 48 mốc. Giữ độc lập dữ liệu của nhóm nguồn lỗi và ngày hết hạn. Khi đường trực tiếp trả rỗng vẫn thử kho dự phòng.
+- Kiểm thử tự động gồm trễ lịch, mất nguồn một phần, chuyển nguồn, phục hồi sau 30 giây và hết hạn dữ liệu. Không tạo lại kho và không thay đổi quyền truy cập.
