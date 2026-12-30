@@ -146,3 +146,8 @@ Cloudflare đã tự chạy lúc 22:30 ngày 29/12/2026 giờ Việt Nam trên 4
 - Giữ thời hạn kiểm tra video bị kẹt khi nhận nhiều sự kiện BUFFERING. Dừng bộ hẹn giờ lúc rời trang, kiểm tra lại khi khôi phục trang từ bộ nhớ trình duyệt.
 - Đặt THOTUBE_PHONE=iPhone 16 Pro để chạy tests/smoke.cjs và tests/iphone.cjs. Đạt 11/11 bài Node, Chromium và WebKit mô phỏng, danh sách thật 20 lên 40 bình luận, 10 phản hồi và 60 video của kênh. WAV im lặng tiến khi mô phỏng chuyển nền trên Chromium. WebKit Windows từ chối WAV. Chưa chạy iOS Simulator, khóa màn hình, cuộc gọi, chuyển mạng di động hoặc Bluetooth thật.
 - Giữ nguyên phiên bản cho nhánh kiểm thử. Chưa phát hành thay đổi này.
+
+## 4.2.3
+
+- Phát hành các bản sửa bình luận, xoay màn hình, theo dõi trạng thái video và khôi phục kết nối của PR #20. Đồng bộ số phiên bản ứng dụng, tài nguyên, Worker và ghi chú trong hộp cập nhật.
+- Kiểm thử trước phát hành đạt 11/11 bài Node. Chromium và WebKit qua kiểm thử giao diện với cấu hình iPhone 16 Pro, trình phát YouTube mô phỏng. Đạt kiểm tra bộ lọc, truy cập công khai và nâng cấp. WAV im lặng đã chạy trên Chromium khi mô phỏng chuyển nền. WebKit Windows từ chối mẫu WAV, chưa xác minh máy iOS thật.
