@@ -105,6 +105,9 @@ async function run(engine) {
       result.synthetic=await p.evaluate(()=>window.qaOpens.splice(0).length);
       if (result.synthetic) fail('scripted popup');
       await p.locator('.vc-comment').first().click();
+      if (await p.evaluate(()=>window.qaOpens.length)) fail('inline comments opened a popup');
+      await p.locator('.community-link').click();
+      await p.locator('#closeSubModalBtn').click();
       await p.locator('.vc-like').first().press('Enter');
       const actions=await p.evaluate(()=>window.qaOpens);
       result.userActions=actions.length;
