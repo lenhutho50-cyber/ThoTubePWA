@@ -10,7 +10,7 @@ let offline = false;
 const server = http.createServer(async (req, res) => {
   if (offline) return req.socket.destroy();
   let file = new URL(req.url, 'http://localhost').pathname;
-  if (file === '/session') return res.writeHead(204, { 'X-ThoTube-Version': '4.2.0' }).end();
+  if (file === '/session') return res.writeHead(204, { 'X-ThoTube-Version': '4.2.1' }).end();
   if (file === '/') file = '/index.html';
   if (!/^\/[.\w/-]+$/.test(file) || file.includes('..')) return res.writeHead(404).end();
   try {
@@ -71,6 +71,16 @@ async function practice(p) {
   await p.locator('.queue-next').click();
   await p.locator('#closeSubModalBtn').click();
   assert.match(await p.locator('#localNextTitle').innerText(),/Ngày mới/);
+  await p.locator('#practiceLoop').click();
+  await p.locator('#localListBtn').click();
+  await p.locator('[data-off-filter=queue]').click();
+  await media.evaluate(e=>e.currentTime=e.duration);
+  await p.waitForFunction(()=>document.querySelector('#deckTitle').textContent==='Ngày mới');
+  await p.locator('#offListWrap .active').filter({hasText:'Ngày mới'}).waitFor({timeout:2500});
+  await p.locator('#closeSubModalBtn').click();
+  await p.locator('#deckPrev').click();
+  await p.waitForFunction(()=>document.querySelector('#deckTitle').textContent==='Đường về nhà');
+  await p.locator('#practiceLoop').click();
   await p.locator('#deckNext').click();
   await p.waitForFunction(()=>document.querySelector('#deckTitle').textContent==='Ngày mới');
   assert.ok(await p.locator('#loopNote').isHidden());
@@ -155,8 +165,14 @@ async function run(engine) {
     assert.equal(await p.evaluate(() => window.reads), 1);
     await p.locator('#offListWrap').getByText('Phát', { exact: true }).click();
     await p.waitForFunction(() => document.getElementById('nativeVideoPlayer').readyState >= 1);
-    await p.evaluate(() => window.dispatchEvent(new CustomEvent('thotube:version', { detail: '4.2.1' })));
+    const announce = detail => p.evaluate(detail => window.dispatchEvent(new CustomEvent('thotube:version', {detail})),detail);
+    await announce('4.2.0');
+    assert.ok(await p.locator('#updateBanner').isHidden(), 'ignore an older Cloudflare edge');
+    await p.evaluate(() => window.dispatchEvent(new CustomEvent('thotube:version', { detail: '4.2.2' })));
     await p.locator('#updateBanner').waitFor();
+    await announce('4.2.10');
+    await announce('4.2.2');
+    assert.match(await p.locator('#updateBanner strong').innerText(), /4[.]2[.]10/);
     await p.locator('#applyUpdateBtn').click();
     await p.locator('#watchSection[data-mode=native]').waitFor();
     console.log(engine.name(), 'migration, MP3 worker, catalog-only search, playback and update guard passed');

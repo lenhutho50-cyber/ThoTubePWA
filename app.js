@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = '4.2.0';
+  const APP_VERSION = '4.2.1';
   const activatedBuild = !!document.querySelector('script[src="/session-guard.js"]');
   const VIDEO_ID = /^[A-Za-z0-9_-]{11}$/;
   const API_CACHE_MS = 120_000;
@@ -312,7 +312,12 @@
   let nextRelease = '';
   function initServiceWorker() {
     window.addEventListener('thotube:version', ({ detail }) => {
-      if (detail === APP_VERSION || detail === nextRelease || !/^\d+\.\d+\.\d+$/.test(detail)) return;
+      // During rollout, different edges can temporarily report different builds.
+      if (typeof detail !== 'string' || !/^[0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9}$/.test(detail)) return;
+      const current = (nextRelease || APP_VERSION).split('.').map(Number);
+      const offered = detail.split('.').map(Number);
+      const diff = offered.findIndex((n,i) => n !== current[i]);
+      if (diff < 0 || offered[diff] < current[diff]) return;
       nextRelease = detail;
       els.updateBanner.querySelector('strong').textContent = 'Tho Tube v' + detail;
       els.updateBanner.classList.remove('hidden');
@@ -3483,7 +3488,14 @@
           refresh();
         }
       });
-      return () => { clearTimeout(debounce); renderId++; unsubscribe?.(); };
+      // Auto-advance and lock-screen controls can change tracks with the list open.
+      els.nativeVideoPlayer.addEventListener('loadedmetadata', renderList);
+      return () => {
+        els.nativeVideoPlayer.removeEventListener('loadedmetadata', renderList);
+        clearTimeout(debounce);
+        renderId++;
+        unsubscribe?.();
+      };
     });
   }
 

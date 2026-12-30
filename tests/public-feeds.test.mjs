@@ -14,7 +14,7 @@ test('4.1 public app and legacy links work without a code DB', async () => {
   }
   const version=await call('/session');
   assert.equal(version.status,204);
-  assert.equal(version.headers.get('x-thotube-version'),'4.2.0');
+  assert.equal(version.headers.get('x-thotube-version'),'4.2.1');
   assert.equal((await call('/api/feed?action=search&upstream=https://untrusted.example')).status,400);
 });
 
@@ -180,11 +180,18 @@ test('RSS index stays usable without blocked search or detail endpoints and repo
   const read=path=>worker.fetch(new Request('https://local.example'+path),env);
   const original=global.fetch;
   t.after(()=>{global.fetch=original});
-  let blocked=0,offline=false;
+  const clock=Date.now;
+  let now=clock();
+  t.after(()=>{Date.now=clock});
+  Date.now=()=>now;
+  let blocked=0,offline=false,limited=false,count=0;
   global.fetch=async input=>{
     const u=new URL(input);
     if(u.pathname==='/api/v1/trending')return Response.json([{title:'Popular',videoId:'12345678901'}]);
     if(u.pathname==='/oembed')return Response.json({provider_name:'YouTube',type:'video',title:'New'});
+    if(u.pathname==='/feeds/videos.xml' && count++===11 && limited) {
+      return new Response(null,{status:429,headers:{'Retry-After':'5400'}});
+    }
     if(u.pathname==='/feeds/videos.xml')return offline ? new Response(null,{status:503}):
       new Response('<entry><yt:videoId>abc12345678</yt:videoId><title>Nhạc trẻ · Bolero trữ tình · Karaoke beat chuẩn</title><name>Kênh</name></entry>');
     blocked++;
@@ -201,6 +208,28 @@ test('RSS index stays usable without blocked search or detail endpoints and repo
   assert.equal((await catalog.json())[0].videoId,'abc12345678');
   const details=await read('/api/feed?action=video&id=yyyyyyyyyyy');
   assert.equal(details.headers.get('x-thotube-source'),'oembed');
+  count=0; limited=true;
+  await worker.scheduled({},env);
+  const partial=await (await read('/api/health')).json();
+  assert.equal(partial.channels,13);
+  assert.equal(partial.failures.rss11,429);
+  assert.equal(JSON.parse(rows.get('rss').body).length,14);
+  assert.equal(partial.coolingChannels,1);
+  assert.equal(partial.nextRetryAfter,now+5400000);
+  limited=false;
+  count=0;
+  now+=1800000;
+  await worker.scheduled({},env);
+  assert.equal(count,13);
+  assert.equal((await (await read('/api/health')).json()).failures.rss11,'cooldown');
+  now+=3600001;
+  count=0;
+  await worker.scheduled({},env);
+  const recovered=await (await read('/api/health')).json();
+  assert.equal(count,14);
+  assert.equal(recovered.coolingChannels,0);
+  assert.equal(recovered.channels,14);
+  assert.deepEqual(recovered.failures,{});
   offline=true;
   await worker.scheduled({},env);
   assert.equal((await (await read('/api/health')).json()).searches,0);
