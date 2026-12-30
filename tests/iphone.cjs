@@ -4,13 +4,15 @@ const http = require('node:http');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { chromium, webkit, devices } = require('playwright');
+const phone = process.env.THOTUBE_PHONE;
+if (phone) assert.ok(devices[phone] && devices[phone+' landscape'], 'Unknown phone profile');
 const root = path.resolve(__dirname, '../activation/.app');
 const types = { js: 'text/javascript', css: 'text/css', html: 'text/html', png: 'image/png', webmanifest: 'application/manifest+json', woff2: 'font/woff2' };
 let offline = false;
 const server = http.createServer(async (req, res) => {
   if (offline) return req.socket.destroy();
   let file = new URL(req.url, 'http://localhost').pathname;
-  if (file === '/session') return res.writeHead(204, { 'X-ThoTube-Version': '4.2.2' }).end();
+  if (file === '/session') return res.writeHead(204, { 'X-ThoTube-Version': '4.2.3' }).end();
   if (file === '/') file = '/index.html';
   if (!/^\/[.\w/-]+$/.test(file) || file.includes('..')) return res.writeHead(404).end();
   try {
@@ -24,7 +26,7 @@ async function practice(p) {
     if (process.env.THOTUBE_QA_SCREENSHOTS)
       await p.screenshot({path:path.join(process.env.THOTUBE_QA_SCREENSHOTS, name + '.png'), scale:'css'});
   };
-  await p.setViewportSize(devices['iPhone 17'].viewport);
+  await p.setViewportSize(devices[phone || 'iPhone 17'].viewport);
   const wav=Buffer.alloc(960044);
   wav.write('RIFF'); wav.writeUInt32LE(wav.length-8,4); wav.write('WAVEfmt ',8);
   wav.writeUInt32LE(16,16); wav.writeUInt16LE(1,20); wav.writeUInt16LE(1,22);
@@ -38,13 +40,33 @@ async function practice(p) {
   await p.waitForFunction(()=>!document.querySelector('video').paused);
   assert.ok(await p.locator('#watchOfficial').isHidden());
   await capture('audio');
+  // Exercise the app lifecycle, without pretending to suspend a real iOS process.
+  await p.evaluate(()=>{
+    window.qaBackground=hidden=>{
+      if (hidden) Object.defineProperty(document,'hidden',{configurable:true,value:true});
+      else delete document.hidden;
+      document.dispatchEvent(new Event('visibilitychange'));
+      window.dispatchEvent(new PageTransitionEvent(hidden?'pagehide':'pageshow',{persisted:true}));
+    };
+  });
+  const before=await media.evaluate(el=>[el.currentSrc,el.currentTime]);
+  await p.evaluate(()=>qaBackground(true));
+  await p.context().setOffline(true);
+  await p.waitForTimeout(1200);
+  await p.context().setOffline(false);
+  await p.evaluate(()=>qaBackground(false));
+  assert.equal(await media.evaluate(el=>el.currentSrc),before[0]);
+  assert.ok(await media.evaluate(el=>!el.paused && el.currentTime)>before[1]+0.5);
+  console.log('Silent WAV advanced during simulated background and offline handoff');
   await p.setViewportSize({width:320,height:568});
   const box=await p.locator('#deckNext').boundingBox();
   assert.ok(box && box.x+box.width<=320);
   assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=320));
-  await p.setViewportSize(devices['iPhone 17'].viewport);
+  await p.setViewportSize(devices[phone || 'iPhone 17'].viewport);
   await p.locator('#deckPlay').click();
   assert.ok(await media.evaluate(e=>e.paused));
+  await p.evaluate(()=>{qaBackground(true);qaBackground(false);delete window.qaBackground;});
+  assert.ok(await media.evaluate(el=>el.paused));
   await media.evaluate(e=>e.currentTime=4);
   await p.locator('#practiceLoop').click();
   await media.evaluate(e=>e.currentTime=7);
@@ -96,11 +118,11 @@ async function practice(p) {
   await p.waitForFunction(()=>document.querySelector('#miniPlayerTitle').textContent==='Khúc hát mùa hè');
   assert.ok(await p.locator('#miniPlayerBar').isVisible());
   await p.locator('#miniPlayerInfo').click();
-  await p.setViewportSize(devices['iPhone 17 landscape'].viewport);
+  await p.setViewportSize(devices[(phone || 'iPhone 17')+' landscape'].viewport);
   await p.locator('#exitFullscreenBtn').waitFor();
   if (process.env.THOTUBE_QA_SCREENSHOTS) await p.waitForTimeout(2500);
   await capture('local-landscape');
-  await p.setViewportSize(devices['iPhone 17'].viewport);
+  await p.setViewportSize(devices[phone || 'iPhone 17'].viewport);
   await p.locator('#exitFullscreenBtn').waitFor({state:'hidden'});
   await p.locator('#closeWatchBtn').click();
   await p.reload({waitUntil:'domcontentloaded'});
@@ -111,7 +133,7 @@ async function practice(p) {
 async function run(engine) {
   const browser = await engine.launch(engine === chromium && process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {});
   try {
-    const ctx = await browser.newContext({ ...devices['iPhone 15'] });
+    const ctx = await browser.newContext({ ...devices[phone || 'iPhone 15'] });
     const p = await ctx.newPage();
     p.setDefaultTimeout(12000);
     const errors = [];
@@ -166,15 +188,15 @@ async function run(engine) {
     await p.locator('#offListWrap').getByText('Phát', { exact: true }).click();
     await p.waitForFunction(() => document.getElementById('nativeVideoPlayer').readyState >= 1);
     const announce = detail => p.evaluate(detail => window.dispatchEvent(new CustomEvent('thotube:version', {detail})),detail);
-    await announce('4.2.1');
+    await announce('4.2.2');
     assert.ok(await p.locator('#updateBanner').isHidden(), 'ignore an older Cloudflare edge');
-    await p.evaluate(() => window.dispatchEvent(new CustomEvent('thotube:version', { detail: '4.2.3' })));
+    await p.evaluate(() => window.dispatchEvent(new CustomEvent('thotube:version', { detail: '4.2.4' })));
     await p.locator('#updateBanner').waitFor();
     await p.evaluate(()=>window.dispatchEvent(new CustomEvent('thotube:notes',{detail:{version:'4.2.10',text:'QA <img src=x>'}})));
     await announce('4.2.10');
     assert.equal(await p.locator('#releaseNotes').innerText(),'QA <img src=x>');
     assert.equal(await p.locator('#releaseNotes img').count(),0);
-    await announce('4.2.3');
+    await announce('4.2.4');
     assert.match(await p.locator('#updateBanner strong').innerText(), /4[.]2[.]10/);
     await p.locator('#applyUpdateBtn').click();
     await p.locator('#watchSection[data-mode=native]').waitFor();

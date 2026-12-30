@@ -14,7 +14,8 @@ test('4.1 public app and legacy links work without a code DB', async () => {
   }
   const version=await call('/session');
   assert.equal(version.status,204);
-  assert.equal(version.headers.get('x-thotube-version'),'4.2.2');
+  assert.equal(version.headers.get('x-thotube-version'),'4.2.3');
+  assert.match(decodeURIComponent(version.headers.get('x-thotube-notes')), /xoay màn hình/);
   assert.equal((await call('/api/feed?action=search&upstream=https://untrusted.example')).status,400);
 });
 
