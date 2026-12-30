@@ -321,8 +321,8 @@ async function refreshPool(db, key, groups, previous, now) {
   for (const [bucket,list] of groups) {
     for (const v of list) {
       if (v.isLive) continue;
-      const {videoId,title,author,published,lengthSeconds,isShort,viewCount,channelHandle,authorAvatar} = v;
-      fresh.push({videoId,title,author,published,lengthSeconds,isShort,viewCount,channelHandle,authorAvatar,bucket,savedAt:now});
+      const {videoId,title,author,published,lengthSeconds,isShort,viewCount,authorId,channelHandle,authorAvatar} = v;
+      fresh.push({videoId,title,author,published,lengthSeconds,isShort,viewCount,authorId,channelHandle,authorAvatar,bucket,savedAt:now});
       replaced.add(bucket);
     }
   }
@@ -427,7 +427,7 @@ async function healthResponse(db) {
   const retryTimes = Object.values(rssBackoff).map(x=>x.until).filter(t=>t>Date.now());
   const last = runs.at(-1)?.scheduledTime || null;
   const scheduler = !last ? 'unverified' : Date.now()-last > INTERVAL+10*60000 ? 'late' : 'on-time';
-  return Response.json({version:'4.2.1',checkedAt:row?.updated ?? null,...data,
+  return Response.json({version:'4.2.2',checkedAt:row?.updated ?? null,...data,
     coolingChannels:retryTimes.length,nextRetryAfter:retryTimes.length ? Math.min(...retryTimes) : null,
     scheduler,lastScheduledAt:last,intervalMinutes:30,recordedRuns:runs.length,
     missedIntervals:runs.slice(1).reduce((n,r,i)=>n+Math.max(0,Math.round((r.scheduledTime-runs[i].scheduledTime)/INTERVAL)-1),0),
@@ -557,7 +557,7 @@ export default {
       }
       const active = open || await authorized(request, env.DB);
       if (url.pathname === '/session') return reply(null, {
-        status: active ? 204 : 401, headers: { 'X-ThoTube-Version': '4.2.1' }
+        status: active ? 204 : 401, headers: { 'X-ThoTube-Version': '4.2.2', 'X-ThoTube-Notes': encodeURIComponent('Đọc bình luận và phản hồi, mở kênh từ ảnh đại diện và khôi phục video khi đổi mạng.') }
       });
       if (url.pathname === '/activate') return active ? redirect('/') : activationPage();
       if (!active) {

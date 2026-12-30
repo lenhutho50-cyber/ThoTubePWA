@@ -9,6 +9,8 @@
       const detail = res.headers.get('X-ThoTube-Version');
       if (res.status === 204 && detail) {
         checked = Date.now();
+        const notes = res.headers.get('X-ThoTube-Notes');
+        if (notes) window.dispatchEvent(new CustomEvent('thotube:notes',{detail:{version:detail,text:decodeURIComponent(notes).slice(0,300)}}));
         window.dispatchEvent(new CustomEvent('thotube:version',{detail}));
       }
     } catch {} finally { busy = false; }

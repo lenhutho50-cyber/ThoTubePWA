@@ -23,15 +23,15 @@ const server = createServer(async (req, res) => {
   try {
     let body = await readFile(join(root, rel));
     // Emulate the next complete release on the same URL for the SW upgrade test.
-    if (version !== '4.2.1' && ['sw.js', 'app.js', 'media-tools.js', 'index.html'].includes(rel)) {
-      body = body.toString('utf8').replaceAll('4.2.1', version);
+    if (version !== '4.2.2' && ['sw.js', 'app.js', 'media-tools.js', 'index.html'].includes(rel)) {
+      body = body.toString('utf8').replaceAll('4.2.2', version);
     }
     res.writeHead(200, { 'Content-Type': mime[extname(rel)], 'Cache-Control': 'no-store', Connection: 'close' }).end(body);
   } catch (_) { res.writeHead(404).end(); }
 });
 
 const item = (i, label = 'Video QA') => ({
-  videoId: String(i).padStart(11, 'v'), title: label + ' ' + i, author: 'Tho Tube QA', lengthSeconds: 180
+  videoId: String(i).padStart(11, 'v'), title: label + ' ' + i, author: 'Tho Tube QA', authorId:'UCWEYgC77_ZlbDxStQyzOwfA', lengthSeconds: 180
 });
 const records = Array.from({ length: 28 }, (_, index) => item(index));
 const delay = (ms) => new Promise((done) => setTimeout(done, ms));
@@ -77,7 +77,7 @@ function youtubeFixture() {
 const fixture = '(' + youtubeFixture.toString() + ')()';
 
 async function smoke(engine, url) {
-  version = '4.2.1';
+  version = '4.2.2';
   const browser = await engine.launch(engine === chromium && process.env.CHROMIUM_PATH
     ? { executablePath: process.env.CHROMIUM_PATH } : {});
   try {
@@ -103,7 +103,14 @@ async function smoke(engine, url) {
       await route.fulfill({ contentType: 'text/javascript', body: fixture });
     });
     await page.route('https://yt.chocolatemoo53.com/**', async (route) => {
-      const params = new URL(route.request().url()).searchParams;
+      const requestUrl = new URL(route.request().url());
+      const params = requestUrl.searchParams;
+      if (requestUrl.pathname.includes('/comments/')) {
+        const token = params.get('continuation');
+        return route.fulfill({json:token ? {comments:[{author:'QA',content:token==='more'?'More QA':'Reply QA'}]} :
+          {comments:[{author:'QA',content:'<img src=x onerror=alert(1)>',replies:{continuation:'reply'}}],continuation:'more'}});
+      }
+      if (requestUrl.pathname.includes('/channels/')) return route.fulfill({json:{videos:[item(7)]}});
       const q = params.get('q');
       if (params.get('type') === 'Music') musicRequests += 1;
       const curated = q?.startsWith('du lịch') ? [records[0], item(81, 'New recommendation')]
@@ -163,6 +170,31 @@ async function smoke(engine, url) {
     const iframe = await page.locator('#ytPlayerMount iframe').elementHandle();
     console.log(engine.name() + ': player loaded');
     assert.match(await page.locator('#watchOfficial').getAttribute('href'), /^https:\/\/www\.youtube\.com\/watch\?v=[\w-]{11}$/);
+    await page.locator('#watchComments').click();
+    await page.locator('.community-replies').click();
+    await page.getByText('Reply QA',{exact:true}).waitFor();
+    await page.locator('.community-replies').click();
+    assert.ok(await page.getByText('Reply QA',{exact:true}).isHidden());
+    await page.locator('.community-more:visible').first().click();
+    await page.getByText('More QA',{exact:true}).waitFor();
+    assert.equal(await page.locator('.community img').count(),0);
+    await page.locator('#closeSubModalBtn').click();
+    await page.locator('.channel-avatar-wrap').first().click();
+    await page.locator('.community-video').waitFor();
+    await page.locator('#closeSubModalBtn').click();
+    await main.evaluate(el=>el.scrollTop=0);
+    await ctx.setOffline(true);
+    await page.evaluate(()=>window.mockYT.instance.change(3));
+    await ctx.setOffline(false);
+    await page.waitForFunction(()=>window.mockYT.instance.state===1);
+    assert.equal(await page.evaluate(()=>window.mockYT.loads.length),1);
+    await page.evaluate(()=>window.mockYT.instance.pauseVideo());
+    await ctx.setOffline(true);
+    await ctx.setOffline(false);
+    await delay(2700);
+    assert.equal(await page.evaluate(()=>window.mockYT.instance.state),2);
+    await page.evaluate(()=>window.mockYT.instance.playVideo());
+    console.log('inline replies, pagination, channel, offline recovery and pause passed');
     const titleBox = await page.locator('#watchTitle').boundingBox();
     await page.mouse.move(titleBox.x + 12, titleBox.y + 8);
     await page.mouse.down();
@@ -454,12 +486,12 @@ async function smoke(engine, url) {
     await swPage.goto(url, {waitUntil:'domcontentloaded'});
     await swPage.waitForFunction(() => !!navigator.serviceWorker.controller, null, { polling: 200 });
     assert.equal(swLoads, 1, 'first service worker install must not reload');
-    version = '4.2.2';
+    version = '4.2.3';
     await swPage.evaluate(async () => (await navigator.serviceWorker.getRegistration()).update());
     await swPage.locator('#updateBanner').waitFor();
     assert.equal(swLoads, 1, 'a pending update must not reload');
     await swPage.locator('#applyUpdateBtn').click();
-    await swPage.waitForFunction(() => !!document.querySelector('script[src*="4.2.2"]'));
+    await swPage.waitForFunction(() => !!document.querySelector('script[src*="4.2.3"]'));
     assert.equal(await swPage.locator('html').getAttribute('data-theme'), 'light');
     assert.equal(await swPage.evaluate(() => JSON.parse(localStorage.getItem('thotube_playlist')).length), 1);
     assert.equal(swLoads, 2, 'only explicit updates reload');

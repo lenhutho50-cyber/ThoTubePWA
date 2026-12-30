@@ -132,3 +132,10 @@ Cloudflare đã tự chạy lúc 22:30 ngày 29/12/2026 giờ Việt Nam trên 4
 
 - Tích hợp sửa nhắc cập nhật và hàng chờ từ PR #18. Điều tiết RSS theo cặp, giãn 250 ms giữa các cặp trên nguồn RSS. Khi nhận 429, giữ dữ liệu còn hạn, tạm dừng riêng kênh đó qua D1, chờ ít nhất 1 giờ và tôn trọng Retry-After lâu hơn. Tăng dần tới 8 giờ nếu liên tiếp bị giới hạn. Lịch tổng vẫn 30 phút.
 - Kiểm thử phản hồi 429 yêu cầu chờ 90 phút, lượt sau chỉ gọi 13 nguồn, khi hết hạn khôi phục 14. Đạt 11/11 bài Node, Chromium, WebKit giao diện và kiểm thử WAV Chromium. WebKit Windows không phát được tệp mẫu. Chưa kiểm tra iPhone thật.
+
+## 4.2.2
+
+- Đọc bình luận, tải thêm và thu gọn phản hồi trong ứng dụng. Chỉ dùng văn bản, không dựng HTML của bên thứ ba. Người dùng chủ động chuyển sang YouTube để đăng. Chạm ảnh kênh mở danh sách video. Giữ mã kênh trong dữ liệu dự phòng, kiểm tra URL ảnh đã lưu và thử lại khi lỗi.
+- Hộp cập nhật có ghi chú, nút hoãn và cập nhật thủ công. Bản cũ vẫn dùng giao diện của chính nó cho lần nâng cấp này.
+- Ưu tiên giữ nguyên iframe. Nếu video đang phát bị kẹt khi đổi mạng, thử tiếp tục một lần khi màn hình hoạt động. Không phát lại bài đã tạm dừng.
+- Kiểm thử trên Chromium và WebKit với trình phát mô phỏng, dữ liệu bình luận thật ở bản thử, bố cục sáng tối 320 px và ngang, 11 bài Node, WAV ngoại tuyến trên Chromium. Đã sửa nút hàng chờ bị che. WebKit Windows từ chối WAV. Chưa thử thiết bị iOS 26, 27.2 hay mạng di động thật.
