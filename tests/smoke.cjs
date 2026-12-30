@@ -25,8 +25,8 @@ const server = createServer(async (req, res) => {
   try {
     let body = await readFile(join(root, rel));
     // Emulate the next complete release on the same URL for the SW upgrade test.
-    if (version !== '4.2.3' && ['sw.js', 'app.js', 'media-tools.js', 'index.html'].includes(rel)) {
-      body = body.toString('utf8').replaceAll('4.2.3', version);
+    if (version !== '4.2.4' && ['sw.js', 'app.js', 'media-tools.js', 'index.html'].includes(rel)) {
+      body = body.toString('utf8').replaceAll('4.2.4', version);
     }
     res.writeHead(200, { 'Content-Type': mime[extname(rel)], 'Cache-Control': 'no-store', Connection: 'close' }).end(body);
   } catch (_) { res.writeHead(404).end(); }
@@ -78,11 +78,105 @@ function youtubeFixture() {
 }
 const fixture = '(' + youtubeFixture.toString() + ')()';
 
+async function diagnosticsTest(engine,browser,url) {
+  const c=await browser.newContext({...devices[phone || 'iPhone 16 Pro'],serviceWorkers:'block',colorScheme:engine===webkit?'light':'dark'});
+  const p=await c.newPage();
+  p.setDefaultTimeout(6000);
+  const errors=[],outgoing=[];
+  p.on('pageerror',e=>errors.push(e.message));
+  p.on('request',r=>{if (r.method()!=='GET' || r.url().includes('diagnostic')) outgoing.push(r.method());});
+  await p.route('https://**/*',r=>{
+    const u=new URL(r.request().url());
+    if (u.pathname==='/iframe_api') return r.fulfill({contentType:'text/javascript',body:'('+youtubeFixture.toString()+')()'});
+    if (u.pathname.includes('comments')) return r.fulfill({status:429,json:{error:'SECRET_ERROR'}});
+    if (u.hostname==='yt.chocolatemoo53.com') return r.fulfill({json:[item(1,'SECRET_TITLE')]});
+    return r.abort();
+  });
+  await p.addInitScript(()=>{
+    Object.defineProperty(navigator,'canShare',{configurable:true,value:()=>true});
+    Object.defineProperty(navigator,'share',{configurable:true,value:async data=>{
+      window.shared=data.files ? await data.files[0].text() : data.text;
+    }});
+  });
+  const key='thotube_diagnostics_v1';
+  const get=()=>p.evaluate(k=>JSON.parse(sessionStorage.getItem(k)),key);
+  const click=id=>p.locator('#'+id).click();
+  const open=async()=>{await click('floatingMenuBtn');await click('diagTile');await p.locator('#diagStatus').waitFor();};
+  const shot=async name=>{
+    if(process.env.THOTUBE_QA_SCREENSHOTS) await p.screenshot({path:join(process.env.THOTUBE_QA_SCREENSHOTS,engine.name()+'-diag-'+name+'.png'),scale:'css'});
+  };
+  await p.goto(url);
+  await p.locator('.video-card').first().waitFor();
+  assert.equal(await get(),null);
+  await open();await shot('start');
+  await click('diagToggle');await click('closeSubModalBtn');
+  assert.ok((await get()).active);
+  await p.reload();
+  await p.locator('.video-card').first().waitFor();
+  await p.locator('.vc-comment').first().click();
+  await p.locator('.community-status').filter({hasText:'giới hạn'}).waitFor();
+  await click('closeSubModalBtn');
+  await p.locator('.video-card-title').first().click();
+  await p.waitForFunction(()=>window.mockYT?.instance?.state===1);
+  // The stub reports PLAYING with frozen playback time, without loading media.
+  await p.waitForFunction(k=>JSON.parse(sessionStorage.getItem(k)).rows.some(row=>row[1]==='stuck'),key,{timeout:18000});
+  await p.evaluate(()=>{
+    const player=window.mockYT.instance;
+    player.change(3);
+    player.events.onError({target:player,data:150});
+    window.dispatchEvent(new ErrorEvent('error',{message:'SECRET_TOKEN',filename:'https://private.invalid'}));
+    window.dispatchEvent(new Event('offline'));
+    window.dispatchEvent(new Event('online'));
+    Object.defineProperty(document,'hidden',{configurable:true,value:true});
+    document.dispatchEvent(new Event('visibilitychange'));delete document.hidden;
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await click('closeWatchBtn');
+  await open();await click('diagToggle');
+  const preview=await p.locator('#diagPreview').inputValue();
+  for (const word of ['Mở lại ứng dụng','API bình luận (429)','Mã lỗi YouTube (150)','Chờ tải','Mất mạng','Ứng dụng bị ẩn','Dừng ghi']) assert.ok(preview.includes(word),preview);
+  assert.doesNotMatch(preview,/SECRET|private|https?:|vvvvv|Tho Tube QA/);
+  assert.equal(await p.evaluate(()=>window.shared),undefined);
+  await shot('report');
+  await click('diagShare');await p.waitForFunction(()=>window.shared);
+  assert.equal(await p.evaluate(()=>window.shared),preview);
+  await p.evaluate(()=>{
+    delete window.shared;
+    Object.defineProperty(navigator,'canShare',{value:()=>false});
+  });
+  await click('diagShare');await p.waitForFunction(()=>window.shared);
+  assert.equal(await p.evaluate(()=>window.shared),preview);
+  await p.evaluate(()=>Object.defineProperty(navigator,'share',{value:()=>Promise.reject(new DOMException('Cancel','AbortError'))}));
+  await click('diagShare');
+  assert.equal(await p.locator('#diagPreview').inputValue(),preview);
+  assert.equal(await p.locator('#diagNotice').innerText(),'');
+  const [download]=await Promise.all([p.waitForEvent('download'),click('diagSave')]);
+  assert.equal(await readFile(await download.path(),'utf8'),preview);
+  await p.setViewportSize(devices[(phone || 'iPhone 16 Pro')+' landscape'].viewport);
+  await shot('wide');
+  await click('diagClear');assert.equal(await get(),null);
+  await click('diagToggle');
+  await p.evaluate(()=>{for(let i=0;i<150;i++) window.dispatchEvent(new Event(i%2?'offline':'online'));});
+  assert.equal((await get()).rows.length,120);
+  await p.evaluate(()=>{const now=Date.now();Date.now=()=>now+901000;window.dispatchEvent(new Event('online'));});
+  assert.equal((await get()).active,false);
+  await p.evaluate(()=>{const now=Date.now();Date.now=()=>now+86400000;window.dispatchEvent(new Event('online'));});
+  assert.equal(await get(),null);
+  await p.evaluate(k=>sessionStorage.setItem(k,JSON.stringify({version:'4.2.4',start:Math.floor(performance.timeOrigin),rows:[[0,'SECRET_TOKEN',0]],active:true})),key);
+  await p.reload();
+  assert.equal(await get(),null);
+  assert.deepEqual(errors,[]);assert.deepEqual(outgoing,[]);
+  console.log(engine.name()+': diagnostics opt-in, privacy, API, playback, offline, export, mock share, deletion, expiry passed');
+  await c.close();
+}
+
 async function smoke(engine, url) {
-  version = '4.2.3';
+  version = '4.2.4';
   const browser = await engine.launch(engine === chromium && process.env.CHROMIUM_PATH
     ? { executablePath: process.env.CHROMIUM_PATH } : {});
   try {
+    await diagnosticsTest(engine,browser,url);
+    if (process.env.DIAGNOSTICS_ONLY) return;
     const ctx = await browser.newContext({ ...devices[phone || 'iPhone 17'], colorScheme: 'dark', serviceWorkers: 'block' });
     const page = await ctx.newPage();
     page.setDefaultTimeout(7500);
@@ -508,12 +602,12 @@ async function smoke(engine, url) {
     await swPage.goto(url, {waitUntil:'domcontentloaded'});
     await swPage.waitForFunction(() => !!navigator.serviceWorker.controller, null, { polling: 200 });
     assert.equal(swLoads, 1, 'first service worker install must not reload');
-    version = '4.2.4';
+    version = '4.2.5';
     await swPage.evaluate(async () => (await navigator.serviceWorker.getRegistration()).update());
     await swPage.locator('#updateBanner').waitFor();
     assert.equal(swLoads, 1, 'a pending update must not reload');
     await swPage.locator('#applyUpdateBtn').click();
-    await swPage.waitForFunction(() => !!document.querySelector('script[src*="4.2.4"]'));
+    await swPage.waitForFunction(() => !!document.querySelector('script[src*="4.2.5"]'));
     assert.equal(await swPage.locator('html').getAttribute('data-theme'), 'light');
     assert.equal(await swPage.evaluate(() => JSON.parse(localStorage.getItem('thotube_playlist')).length), 1);
     assert.equal(swLoads, 2, 'only explicit updates reload');

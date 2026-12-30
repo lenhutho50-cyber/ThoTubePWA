@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = '4.2.3';
+  const APP_VERSION = '4.2.4';
   const activatedBuild = !!document.querySelector('script[src="/session-guard.js"]');
   const VIDEO_ID = /^[A-Za-z0-9_-]{11}$/;
   const API_CACHE_MS = 120_000;
@@ -411,6 +411,7 @@
       if (intent!==ytIntent || state.playerMode!=='yt' || player!==state.ytPlayer ||
           !playingIntent || recoveryTried || document.hidden || navigator.onLine===false ||
           player.getPlayerState?.()!==3 || Math.abs((player.getCurrentTime?.()||0)-pos)>0.5) return;
+      diagnostics.record('recover');
       recoveryTried=true;
       player.playVideo?.();
     },delay);
@@ -456,6 +457,7 @@
       if (data && typeof data === 'object' && res.headers.get('x-thotube-source') === 'catalog') data.catalog = true;
       return data;
     } catch (error) {
+      if (!signal?.aborted) diagnostics.api(url,controller.signal.reason || error);
       if (controller.signal.aborted) throw controller.signal.reason;
       throw error;
     } finally {
@@ -510,7 +512,7 @@
     for (const url of [worker?.href,...routes].filter(Boolean).slice(0,4)) {
       try {
         const items = await trySource(url);
-        if (items.catalog) { reserve = items; continue; }
+        if (items.catalog) { diagnostics.record('fallback'); reserve = items; continue; }
         // A reachable but empty direct API can mask a useful fallback.
         if (!items.length) { empty = items; continue; }
         if (direct.includes(url) && sameOriginApi && !publicSearch) directUntil = Date.now() + 300000;
@@ -1822,6 +1824,7 @@
   }
 
   function showPlayerError(msg, videoId) {
+    diagnostics.record('player');
     cancelStallCheck();
     playingIntent=false;
     exitInAppFullscreen();
@@ -1986,6 +1989,7 @@
           onStateChange(event) {
             if (!isCurrentYtEvent(event)) return;
             const st = event.data;
+            diagnostics.record(({0:'ended',1:'play',2:'pause',3:'buffer'})[st]);
             if (st === 3) {
               checkStream();
               setBuffering(true);
@@ -2042,6 +2046,7 @@
             clearTimeout(playbackWatchdog);
             stopResumeTracker();
             syncMiniPlayback(false);
+            diagnostics.record('youtube',event.data);
             const msg = [101, 150].includes(event.data)
               ? 'Chủ kênh không cho phép nhúng video này ngoài YouTube.'
               : 'Không thể phát video lúc này. Hãy thử lại hoặc mở trực tiếp trên YouTube.';
@@ -2068,6 +2073,7 @@
 
   function setWatchLayout(minimized) {
     state.isMinimized = minimized;
+    diagnostics.record(minimized?'mini':'normal');
     els.watchSection.classList.toggle('is-mini', minimized);
     els.miniPlayerBar.classList.toggle('hidden', !minimized);
     document.body.classList.toggle('has-mini-player', minimized);
@@ -2077,6 +2083,7 @@
 
   function setMediaMode(mode) {
     state.playerMode = mode;
+    diagnostics.record(mode);
     $('localTools').classList.toggle('hidden',mode !== 'native');
     $('watchOfficial').classList.toggle('hidden',mode !== 'yt');
     if (mode !== 'yt') $('watchOfficial').removeAttribute('href');
@@ -2430,6 +2437,7 @@
     if (!state.currentVideo || state.isMinimized) return;
     if (!state.inAppFullscreen) fullscreenScroll = els.mainContent.scrollTop;
     state.inAppFullscreen = true;
+    diagnostics.record('full');
     document.body.classList.add('in-app-fullscreen');
     document.body.classList.toggle('force-landscape', rotate);
     els.watchFullscreenBtn.setAttribute('aria-pressed', 'true');
@@ -2440,6 +2448,7 @@
   function exitInAppFullscreen() {
     if (!state.inAppFullscreen) return;
     state.inAppFullscreen = false;
+    diagnostics.record('exit');
     document.body.classList.remove('in-app-fullscreen', 'force-landscape');
     els.watchFullscreenBtn.setAttribute('aria-pressed', 'false');
     els.exitFullscreenBtn.classList.add('hidden');
@@ -2462,6 +2471,7 @@
         audioGraph.stateBound = true;
         ctx.addEventListener?.('statechange', () => {
           recoverAudio();
+          diagnostics.record(ctx.state==='running'?'sound':'audio');
           const status = $('studioStatus');
           if (status && state.playerMode === 'native') {
             status.textContent = ctx.state === 'running' ? '' : 'Bộ xử lý âm thanh đang tạm dừng — bấm Phát để tiếp tục.';
@@ -3711,6 +3721,7 @@
   function handleFunctionAction(fn) {
     els.functionsModal.classList.add('hidden');
     switch (fn) {
+      case 'diagnostics': return diagnostics.open();
       case 'pitch': {
         const canPitch = state.playerMode === 'native';
         openSubModal('Đổi tone bài hát (-6 .. +6)', `
@@ -4632,7 +4643,209 @@
     });
   }
 
+  // Only predefined labels and bounded integer codes may cross the report boundary.
+  const diagnostics = (() => {
+    const key='thotube_diagnostics_v1', limit=120, duration=15*60000, lifetime=86400000;
+    const labels={
+      start:'Bắt đầu',stop:'Dừng ghi',reload:'Mở lại ứng dụng',online:'Có mạng',offline:'Mất mạng',
+      change:'Kết nối thay đổi',hidden:'Ứng dụng bị ẩn',visible:'Ứng dụng hiện lại',
+      hide:'Rời trang',restore:'Khôi phục trang',wide:'Màn hình ngang',tall:'Màn hình dọc',
+      full:'Toàn màn hình',exit:'Thoát toàn màn hình',mini:'Thu nhỏ',normal:'Mở trình phát',
+      yt:'YouTube',native:'Tệp cá nhân',none:'Không mở video',play:'Đang phát',pause:'Tạm dừng',
+      buffer:'Chờ tải',stuck:'Vị trí phát không tiến trong 8 giây',recover:'Thử tiếp tục phát',
+      ended:'Hết bài',player:'Lỗi trình phát',youtube:'Mã lỗi YouTube',media:'Mã lỗi tệp',
+      audio:'Bộ xử lý âm thanh bị gián đoạn',sound:'Bộ xử lý âm thanh hoạt động',
+      feed:'API danh sách',comments:'API bình luận',channel:'API kênh',metadata:'API video',lyrics:'API lời bài hát',
+      timeout:'Quá thời gian chờ',connection:'Yêu cầu thất bại',fallback:'Danh sách dự phòng',
+      js:'Lỗi ứng dụng',reject:'Tác vụ không hoàn tất',standalone:'Mở từ màn hình chính',browser:'Trình duyệt'
+    };
+    const allowed=name=>typeof name==='string' && Object.hasOwn(labels,name);
+    const validCode=n=>Number.isInteger(n) && n>=0 && n<=599;
+    let log=null, timer, monitor, previous, sync;
+    function read(){
+      try {
+        const v=JSON.parse(sessionStorage.getItem(key));
+        if (!v) return;
+        if (v.version!==APP_VERSION || !Number.isSafeInteger(v.start) || v.start>Date.now() ||
+            Date.now()-v.start>=lifetime || typeof v.active!=='boolean' || !Array.isArray(v.rows) ||
+            v.rows.length>limit || !v.rows.every(r=>Array.isArray(r) && r.length===3 &&
+              Number.isInteger(r[0]) && r[0]>=0 && r[0]<=900 && allowed(r[1]) && validCode(r[2]))) {
+          sessionStorage.removeItem(key); return;
+        }
+        log={version:APP_VERSION,start:v.start,active:v.active,rows:v.rows};
+      } catch {}
+    }
+    function persist(){
+      try {
+        if (log) sessionStorage.setItem(key,JSON.stringify(log));
+        else sessionStorage.removeItem(key);
+      } catch {}
+    }
+    function arm(){
+      clearTimeout(timer);clearInterval(monitor);previous=null;
+      $('diagTile')?.classList.toggle('diag-active',!!log?.active);
+      $('floatingMenuBtn')?.classList.toggle('diag-active',!!log?.active);
+      if (log) {
+        timer=setTimeout(()=>{timer=0;expire();if(log && !timer) arm();},Math.max(1,log.start+(log.active?duration:lifetime)-Date.now()));
+        if (log.active) monitor=setInterval(probe,4000);
+      }
+      sync?.();
+    }
+    function expire(){
+      if (!log) return;
+      const age=Date.now()-log.start;
+      if (age<0 || age>=lifetime) log=null;
+      else if (log.active && age>=duration) log.active=false;
+      else return;
+      persist();arm();
+    }
+    function record(name,code=0){
+      if (!log?.active) return;
+      expire();
+      if (!log?.active || !allowed(name)) return;
+      if (['play','pause','buffer','ended','native','yt','none'].includes(name)) previous=null;
+      const sec=Math.max(0,Math.min(900,Math.floor((Date.now()-log.start)/1000)));
+      const n=validCode(code)?code:0, last=log.rows.at(-1);
+      if (last && last[0]===sec && last[1]===name && last[2]===n) return;
+      log.rows.push([sec,name,n]);
+      if (log.rows.length>limit) log.rows.shift();
+      persist();
+    }
+    function probe(){
+      expire();
+      if (!log?.active || document.hidden) { previous=null; return; }
+      try {
+        const yt=state.playerMode==='yt';
+        const el=yt?state.ytPlayer:els.nativeVideoPlayer;
+        const running=yt?el?.getPlayerState?.()===1:state.playerMode==='native' && !el.paused && !el.ended && !el.seeking;
+        if (!running) { previous=null; return; }
+        const pos=yt?el.getCurrentTime():el.currentTime;
+        if (!Number.isFinite(pos)) return;
+        if (!previous || previous.el!==el || previous.pos!==pos) previous={el,pos,at:Date.now()};
+        else if (!previous.warned && Date.now()-previous.at>=8000) {
+          previous.warned=true;record('stuck');
+        }
+      } catch { previous=null; }
+    }
+    function snapshot(){
+      record(navigator.onLine===false?'offline':'online');
+      record(document.hidden?'hidden':'visible');
+      record(matchMedia('(orientation: landscape)').matches?'wide':'tall');
+      record(navigator.standalone || matchMedia('(display-mode: standalone)').matches?'standalone':'browser');
+      record(state.playerMode);
+      if (state.playerMode==='native') record(els.nativeVideoPlayer.paused?'pause':'play');
+      if (state.playerMode==='yt') {
+        try {record(({1:'play',2:'pause',3:'buffer'})[state.ytPlayer?.getPlayerState?.()]);} catch {}
+      }
+    }
+    function api(url,err){
+      if (!log?.active) return;
+      const path=String(url).split('?')[0];
+      const group=path.includes('/comments/')?'comments':path.includes('/channels/')?'channel':
+        path.includes('lrclib.net')?'lyrics':path.includes('/videos/') || String(url).includes('action=video')?'metadata':'feed';
+      record(group,err?.status);
+      if (!err?.status) record(err?.name==='TimeoutError'?'timeout':'connection');
+    }
+    function init(){
+      read();expire();arm();
+      if (log?.active) { record('reload');snapshot(); }
+      for (const name of ['online','offline','pagehide','pageshow','error','unhandledrejection']) {
+        window.addEventListener(name,e=>{
+          expire();
+          if (name==='pageshow' && !e.persisted) return;
+          if (name==='pagehide' || name==='pageshow') previous=null;
+          record(({pagehide:'hide',pageshow:'restore',error:'js',unhandledrejection:'reject'})[name] || name);
+        });
+      }
+      document.addEventListener('visibilitychange',()=>{
+        previous=null;expire();record(document.hidden?'hidden':'visible');
+      });
+      navigator.connection?.addEventListener?.('change',()=>record('change'));
+      matchMedia('(orientation: landscape)').addEventListener('change',e=>record(e.matches?'wide':'tall'));
+      for (const [event,name] of Object.entries({playing:'play',pause:'pause',waiting:'buffer',ended:'ended',error:'media'})) {
+        els.nativeVideoPlayer.addEventListener(event,()=>{
+          if (state.playerMode==='native' && state.activeBlobUrl) record(name,event==='error'?els.nativeVideoPlayer.error?.code:0);
+        });
+      }
+    }
+    function report(){
+      return ['ThoTube Premium '+APP_VERSION+' • Chẩn đoán lỗi',
+        'Thời gian tính từ lúc bật ghi. Mã số sau API là trạng thái HTTP.',
+        ...log.rows.map(([s,name,code])=>'+'+s+'s  '+labels[name]+(code?' ('+code+')':''))].join('\n');
+    }
+    function open(){
+      expire();
+      openSubModal('Chẩn đoán lỗi',`
+        <section class="diag">
+          <div class="diag-head"><b id="diagStatus"></b><p id="diagHint"></p></div>
+          <p>Chỉ ghi trạng thái phát, mạng, màn hình và mã lỗi. Không ghi âm, tên tệp, nội dung hoặc liên kết. Không tự gửi báo cáo.</p>
+          <button id="diagToggle" type="button"></button>
+          <div id="diagResult" hidden>
+            <label for="diagPreview">Xem trước báo cáo</label>
+            <textarea id="diagPreview" readonly spellcheck="false"></textarea>
+            <button type="button" id="diagShare">Chia sẻ báo cáo</button>
+            <div class="diag-row"><button type="button" id="diagSave">Lưu tệp .txt</button><button type="button" id="diagCopy">Sao chép</button></div>
+          </div>
+          <button id="diagClear" type="button">Xóa nhật ký</button>
+          <div role="status" id="diagNotice"></div>
+          <small>Giữ tối đa 120 sự kiện trong thẻ này. Nhật ký hết hạn sau 24 giờ. Tệp đã xuất do bạn quản lý.</small>
+        </section>`,()=>{
+        els.subModalBody.scrollTop=0;
+        els.subModal.querySelector('.sub-sheet').scrollTop=0;
+        const preview=$('diagPreview'), notice=$('diagNotice'),toggle=$('diagToggle');
+        const share=$('diagShare'),clear=$('diagClear');
+        const file=()=>new File([preview.value],'ThoTube-'+APP_VERSION+'-bao-cao.txt',{type:'text/plain'});
+        sync=()=>{
+          const active=!!log?.active;
+          $('diagStatus').textContent=active?'Đang ghi · tối đa 15 phút':log?'Đã dừng · '+log.rows.length+' sự kiện':'Chưa ghi nhật ký';
+          $('diagHint').textContent=active?'Đóng bảng này và thao tác để gặp lại lỗi. Sau đó quay lại đây để dừng ghi.':log?'Kiểm tra nội dung bên dưới rồi chọn cách gửi cho người hỗ trợ.':'Bắt đầu ghi trước khi thử lại thao tác gặp lỗi.';
+          toggle.hidden=!!log && !active;
+          toggle.textContent=active?'Dừng và xem báo cáo':'Bắt đầu ghi';
+          clear.hidden=!log;
+          $('diagResult').hidden=active || !log;
+          share.hidden=typeof navigator.share!=='function';
+          preview.value=log && !active?report():'';
+          notice.textContent='';
+        };
+        sync();
+        toggle.onclick=()=>{
+          if (log?.active) {record('stop');if(log) log.active=false;}
+          else if (!log) {
+            log={version:APP_VERSION,start:Date.now(),rows:[],active:true};
+            record('start');snapshot();
+          }
+          persist();arm();
+        };
+        clear.onclick=()=>{log=null;persist();arm();notice.textContent='Đã xóa nhật ký trong ứng dụng.';};
+        share.onclick=async()=>{
+          expire();if (!preview.value) return;
+          try {
+            const files=[file()];
+            await navigator.share(navigator.canShare?.({files})?{files}:{text:preview.value});
+          } catch(e) {
+            if (e.name!=='AbortError') notice.textContent='Không thể chia sẻ. Hãy lưu tệp hoặc sao chép.';
+          }
+        };
+        $('diagSave').onclick=()=>{
+          expire();if (!preview.value) return;
+          const f=file(),a=document.createElement('a');
+          a.href=URL.createObjectURL(f);a.download=f.name;
+          document.body.append(a);a.click();a.remove();
+          setTimeout(()=>URL.revokeObjectURL(a.href),60000);
+        };
+        $('diagCopy').onclick=async()=>{
+          expire();if (!preview.value) return;
+          try { await navigator.clipboard.writeText(preview.value);notice.textContent='Đã sao chép báo cáo.'; }
+          catch {preview.focus();preview.select();notice.textContent='Chạm giữ để sao chép nội dung.';}
+        };
+        return ()=>{sync=null;preview.value='';};
+      });
+    }
+    return {init,open,record,api};
+  })();
+
   // ---- Init ----
+  diagnostics.init();
   if (navigator.connection?.saveData || navigator.deviceMemory <= 2) {
     document.documentElement.classList.add('reduce-effects');
   }
