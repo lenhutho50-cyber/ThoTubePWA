@@ -394,12 +394,20 @@
 
   // Give the existing iframe time to reconnect. Never reload or seek on a route change.
   let stallTimer, playingIntent=false, recoveryTried=false;
-  function checkStream(delay=8000) {
+  function cancelStallCheck() {
     clearTimeout(stallTimer);
+    stallTimer=0;
+  }
+
+  function checkStream(delay=8000) {
+    // Repeated BUFFERING events must not keep postponing recovery.
+    if (delay===8000 && stallTimer) return;
+    cancelStallCheck();
     const player=state.ytPlayer, intent=ytIntent;
     if (!player || !intent || !playingIntent || recoveryTried || navigator.onLine===false || document.hidden) return;
     const pos=Number(player.getCurrentTime?.()) || 0;
     stallTimer=setTimeout(()=>{
+      stallTimer=0;
       if (intent!==ytIntent || state.playerMode!=='yt' || player!==state.ytPlayer ||
           !playingIntent || recoveryTried || document.hidden || navigator.onLine===false ||
           player.getPlayerState?.()!==3 || Math.abs((player.getCurrentTime?.()||0)-pos)>0.5) return;
@@ -425,7 +433,7 @@
       }
     });
     window.addEventListener('offline', () => {
-      clearTimeout(stallTimer);
+      cancelStallCheck();
       saveCurrentPosition();
       sync();
     });
@@ -1578,6 +1586,13 @@
         parent.append(el);
         return el;
       }
+      const interrupted=new Set();
+      function resumeThreads() {
+        if (document.hidden || navigator.onLine===false || signal.aborted) return;
+        for (const retry of [...interrupted]) retry();
+      }
+      window.addEventListener('online',resumeThreads,{signal});
+      document.addEventListener('visibilitychange',resumeThreads,{signal});
       function thread(parent,replyToken='') {
         let cursor=replyToken;
         const seen=new Set();
@@ -1585,7 +1600,9 @@
         status.setAttribute('role','status');
         const more=add(parent,'button','Tải thêm','community-more');
         async function load() {
-          if (more.disabled || signal.aborted) return;
+          if (more.disabled || signal.aborted || parent.hidden) return;
+          interrupted.delete(load);
+          const startedOffline=navigator.onLine===false;
           more.disabled=true;
           more.textContent='Đang tải…';
           status.textContent='';
@@ -1634,6 +1651,7 @@
                   toggle.setAttribute('aria-expanded',String(!nested.hidden));
                   toggle.textContent=nested.hidden?'Xem phản hồi':'Thu gọn';
                   if (!nested.childNodes.length) thread(nested,replies.continuation);
+                  else if (!nested.hidden) resumeThreads();
                 };
               }
             }
@@ -1647,13 +1665,21 @@
             if (signal.aborted) return;
             status.textContent=navigator.onLine===false?'Đang ngoại tuyến.':err.status===429?'Nguồn đang giới hạn lượt xem. Vui lòng thử lại sau.':'Chưa tải được nội dung. Bạn có thể mở trên YouTube.';
             more.textContent='Thử lại';
+            if (!err.status && (startedOffline || navigator.onLine===false || err.name==='TypeError' || err.name==='TimeoutError')) {
+              interrupted.add(load);
+              if (startedOffline && navigator.onLine!==false) queueMicrotask(resumeThreads);
+            }
           } finally { more.disabled=false; }
         }
         more.onclick=load;
         load();
       }
       thread(list);
-      return ()=>{ctrl.abort();if(origin?.isConnected)origin.focus({preventScroll:true});};
+      return ()=>{
+        ctrl.abort();
+        const target=state.inAppFullscreen ? els.exitFullscreenBtn : origin;
+        if (target?.isConnected) target.focus({preventScroll:true});
+      };
     });
   }
 
@@ -1796,7 +1822,7 @@
   }
 
   function showPlayerError(msg, videoId) {
-    clearTimeout(stallTimer);
+    cancelStallCheck();
     playingIntent=false;
     exitInAppFullscreen();
     setBuffering(false);
@@ -1908,7 +1934,7 @@
 
   async function mountYtPlayer(id, autoplay = true, recover = false) {
     const request = ++ytRequest;
-    clearTimeout(stallTimer);
+    cancelStallCheck();
     playingIntent=recoveryTried=false;
     ytIntent = { id, startSeconds: state.currentVideo?.isLive ? 0 : getResumePosition(id), autoplay };
     clearPlayerOverlays();
@@ -1966,7 +1992,7 @@
               return;
             }
             if (![0, 1, 2, 5].includes(st)) return;
-            clearTimeout(stallTimer);
+            cancelStallCheck();
             playingIntent=st===1;
             recoveryTried=false;
             clearTimeout(playbackWatchdog);
@@ -2031,7 +2057,7 @@
   }
 
   function stopYouTube() {
-    clearTimeout(stallTimer);
+    cancelStallCheck();
     playingIntent=false;
     ++ytRequest;
     ytIntent = null;
@@ -2408,7 +2434,7 @@
     document.body.classList.toggle('force-landscape', rotate);
     els.watchFullscreenBtn.setAttribute('aria-pressed', 'true');
     els.exitFullscreenBtn.classList.remove('hidden');
-    els.exitFullscreenBtn.focus({ preventScroll: true });
+    if (els.subModal.classList.contains('hidden')) els.exitFullscreenBtn.focus({ preventScroll: true });
   }
 
   function exitInAppFullscreen() {
@@ -4549,13 +4575,21 @@
       }
     });
     window.addEventListener('pageshow', event => {
-      if (!event.persisted || state.playerMode !== 'native') return;
+      if (!event.persisted) return;
       syncSleepTimer();
+      if (state.playerMode === 'yt' && ytPlayerReady) {
+        if (state.ytPlayer.getPlayerState?.()===1) startResumeTracker();
+        else checkStream(3500);
+        return;
+      }
+      if (state.playerMode !== 'native') return;
       cancelAudioRecovery();
       recoverAudio();
       updateMediaPositionState();
     });
     window.addEventListener('pagehide', () => {
+      cancelStallCheck();
+      stopResumeTracker();
       saveCurrentPosition();
       saveLocalPosition();
     });

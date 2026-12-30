@@ -139,3 +139,10 @@ Cloudflare đã tự chạy lúc 22:30 ngày 29/12/2026 giờ Việt Nam trên 4
 - Hộp cập nhật có ghi chú, nút hoãn và cập nhật thủ công. Bản cũ vẫn dùng giao diện của chính nó cho lần nâng cấp này.
 - Ưu tiên giữ nguyên iframe. Nếu video đang phát bị kẹt khi đổi mạng, thử tiếp tục một lần khi màn hình hoạt động. Không phát lại bài đã tạm dừng.
 - Kiểm thử trên Chromium và WebKit với trình phát mô phỏng, dữ liệu bình luận thật ở bản thử, bố cục sáng tối 320 px và ngang, 11 bài Node, WAV ngoại tuyến trên Chromium. Đã sửa nút hàng chờ bị che. WebKit Windows từ chối WAV. Chưa thử thiết bị iOS 26, 27.2 hay mạng di động thật.
+
+### Rà soát 4.2.2 trên cấu hình iPhone 16 Pro
+
+- Sửa mất tiêu điểm của khung bình luận khi xoay ngang. Thử lại trang bình luận bị ngắt sau khi kết nối lại, giữ các bình luận đã xem, không tự gọi lại khi nhận 429 hoặc đã đóng khung.
+- Giữ thời hạn kiểm tra video bị kẹt khi nhận nhiều sự kiện BUFFERING. Dừng bộ hẹn giờ lúc rời trang, kiểm tra lại khi khôi phục trang từ bộ nhớ trình duyệt.
+- Đặt THOTUBE_PHONE=iPhone 16 Pro để chạy tests/smoke.cjs và tests/iphone.cjs. Đạt 11/11 bài Node, Chromium và WebKit mô phỏng, danh sách thật 20 lên 40 bình luận, 10 phản hồi và 60 video của kênh. WAV im lặng tiến khi mô phỏng chuyển nền trên Chromium. WebKit Windows từ chối WAV. Chưa chạy iOS Simulator, khóa màn hình, cuộc gọi, chuyển mạng di động hoặc Bluetooth thật.
+- Giữ nguyên phiên bản cho nhánh kiểm thử. Chưa phát hành thay đổi này.

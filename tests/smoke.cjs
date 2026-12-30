@@ -3,6 +3,8 @@ const { createServer } = require('node:http');
 const { readFile } = require('node:fs/promises');
 const { join, resolve } = require('node:path');
 const { chromium, webkit, devices } = require('playwright');
+const phone = process.env.THOTUBE_PHONE;
+if (phone) assert.ok(devices[phone] && devices[phone+' landscape'], 'Unknown phone profile');
 
 const root = resolve(__dirname, '..');
 const mime = {
@@ -81,14 +83,14 @@ async function smoke(engine, url) {
   const browser = await engine.launch(engine === chromium && process.env.CHROMIUM_PATH
     ? { executablePath: process.env.CHROMIUM_PATH } : {});
   try {
-    const ctx = await browser.newContext({ ...devices['iPhone 17'], colorScheme: 'dark', serviceWorkers: 'block' });
+    const ctx = await browser.newContext({ ...devices[phone || 'iPhone 17'], colorScheme: 'dark', serviceWorkers: 'block' });
     const page = await ctx.newPage();
     page.setDefaultTimeout(7500);
     page.setDefaultNavigationTimeout(10000);
     const errors = [];
     const violations = [];
     let apiLoads = 0;
-    let musicRequests = 0;
+    let musicRequests = 0, failNextPage = true;
     page.on('pageerror', (error) => errors.push(error.message));
     page.on('console', (msg) => {
       if (msg.text().includes('Content Security Policy')) violations.push(msg.text());
@@ -107,6 +109,10 @@ async function smoke(engine, url) {
       const params = requestUrl.searchParams;
       if (requestUrl.pathname.includes('/comments/')) {
         const token = params.get('continuation');
+        if (token==='more' && failNextPage) {
+          failNextPage=false;
+          return route.abort('internetdisconnected');
+        }
         return route.fulfill({json:token ? {comments:[{author:'QA',content:token==='more'?'More QA':'Reply QA'}]} :
           {comments:[{author:'QA',content:'<img src=x onerror=alert(1)>',replies:{continuation:'reply'}}],continuation:'more'}});
       }
@@ -175,8 +181,22 @@ async function smoke(engine, url) {
     await page.getByText('Reply QA',{exact:true}).waitFor();
     await page.locator('.community-replies').click();
     assert.ok(await page.getByText('Reply QA',{exact:true}).isHidden());
+    const commentPortrait=page.viewportSize();
+    await page.locator('#closeSubModalBtn').focus();
+    await page.setViewportSize(devices[(phone || 'iPhone 17')+' landscape'].viewport);
+    await page.locator('body.in-app-fullscreen').waitFor();
+    const focused=await page.evaluate(()=>document.activeElement.id);
+    await page.setViewportSize(commentPortrait);
+    await page.locator('#exitFullscreenBtn').waitFor({state:'hidden'});
+    assert.equal(focused,'closeSubModalBtn','rotation should keep focus inside comments');
+    assert.ok(await iframe.evaluate(el=>el.isConnected));
+    await ctx.setOffline(true);
     await page.locator('.community-more:visible').first().click();
-    await page.getByText('More QA',{exact:true}).waitFor();
+    await page.locator('.community-list').getByText('Thử lại',{exact:true}).waitFor();
+    failNextPage=false;
+    await ctx.setOffline(false);
+    await page.getByText('More QA',{exact:true}).waitFor({timeout:3500});
+    assert.equal(await page.locator('.community-list>article').count(),2);
     assert.equal(await page.locator('.community img').count(),0);
     await page.locator('#closeSubModalBtn').click();
     await page.locator('.channel-avatar-wrap').first().click();
@@ -186,7 +206,9 @@ async function smoke(engine, url) {
     await ctx.setOffline(true);
     await page.evaluate(()=>window.mockYT.instance.change(3));
     await ctx.setOffline(false);
-    await page.waitForFunction(()=>window.mockYT.instance.state===1);
+    await delay(300);
+    await page.evaluate(()=>window.mockYT.instance.change(3));
+    await page.waitForFunction(()=>window.mockYT.instance.state===1,null,{timeout:4600});
     assert.equal(await page.evaluate(()=>window.mockYT.loads.length),1);
     await page.evaluate(()=>window.mockYT.instance.pauseVideo());
     await ctx.setOffline(true);
@@ -220,7 +242,7 @@ async function smoke(engine, url) {
     if (process.env.THOTUBE_QA_SCREENSHOTS) await page.screenshot({path: join(process.env.THOTUBE_QA_SCREENSHOTS, engine.name() + '-landscape.png'),timeout:4000});
     await page.locator('#exitFullscreenBtn').click();
     const portrait = page.viewportSize();
-    await page.setViewportSize(devices['iPhone 17 landscape'].viewport);
+    await page.setViewportSize(devices[(phone || 'iPhone 17')+' landscape'].viewport);
     await page.locator('body.in-app-fullscreen').waitFor();
     await page.setViewportSize(portrait);
     await page.locator('#exitFullscreenBtn').waitFor({state:'hidden'});
@@ -471,7 +493,7 @@ async function smoke(engine, url) {
       if (process.env.THOTUBE_SCREENSHOTS && engine === webkit) await page.screenshot({path:`../iphone-${width}.png`});
     }
     await ctx.close();
-    const swContext = await browser.newContext({ ...devices['iPhone 15'] });
+    const swContext = await browser.newContext({ ...devices[phone || 'iPhone 15'] });
     const swPage = await swContext.newPage();
     swPage.setDefaultTimeout(15000);
     let swLoads = 0;
