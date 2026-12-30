@@ -10,7 +10,7 @@ let offline = false;
 const server = http.createServer(async (req, res) => {
   if (offline) return req.socket.destroy();
   let file = new URL(req.url, 'http://localhost').pathname;
-  if (file === '/session') return res.writeHead(204, { 'X-ThoTube-Version': '4.2.0' }).end();
+  if (file === '/session') return res.writeHead(204, { 'X-ThoTube-Version': '4.2.1' }).end();
   if (file === '/') file = '/index.html';
   if (!/^\/[.\w/-]+$/.test(file) || file.includes('..')) return res.writeHead(404).end();
   try {
@@ -166,9 +166,9 @@ async function run(engine) {
     await p.locator('#offListWrap').getByText('Phát', { exact: true }).click();
     await p.waitForFunction(() => document.getElementById('nativeVideoPlayer').readyState >= 1);
     const announce = detail => p.evaluate(detail => window.dispatchEvent(new CustomEvent('thotube:version', {detail})),detail);
-    await announce('4.1.7');
+    await announce('4.2.0');
     assert.ok(await p.locator('#updateBanner').isHidden(), 'ignore an older Cloudflare edge');
-    await p.evaluate(() => window.dispatchEvent(new CustomEvent('thotube:version', { detail: '4.2.1' })));
+    await p.evaluate(() => window.dispatchEvent(new CustomEvent('thotube:version', { detail: '4.2.2' })));
     await p.locator('#updateBanner').waitFor();
     await announce('4.2.10');
     await announce('4.2.2');

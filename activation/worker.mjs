@@ -280,6 +280,12 @@ async function alternateDetails(origins, id, deadline) {
 async function channelItems(channel) {
   const response = await fetch('https://www.youtube.com/feeds/videos.xml?channel_id=' + channel,
     {redirect:'manual',signal:AbortSignal.timeout(4500)});
+  if (response.status === 429) {
+    const value = response.headers.get('Retry-After')?.trim() || '';
+    const retryAt = /^[0-9]+$/.test(value) ? Date.now()+Number(value)*1000 : Date.parse(value);
+    await response.body?.cancel().catch(()=>{});
+    throw Object.assign(new Error('RSS rate limited'),{httpStatus:429,retryAt});
+  }
   const xml = await boundedFeedJson(response, true);
   const read = (src, tag) => (src.split('<'+tag+'>')[1]?.split('</'+tag+'>')[0] || '')
     .replace(/&quot;/g,'"').replace(/&apos;/g,"'").replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&amp;/g,'&');
@@ -359,13 +365,33 @@ export async function checkFeeds(env, scheduledTime = null) {
   const queries = ['action=trending', ...(useRss ? [] : topics).map(q=>'action=search&q='+encodeURIComponent(q))];
   const batches = await Promise.all(queries.map(async (params,i) =>
     (await probe(params,i ? 'search'+i : 'home'))?.slice(0,30) || []));
-  const feeds = await Promise.all(monitored.map(async (id,i) => {
-    try {
-      const list = await channelItems(id);
-      if (!list.length) failures['rss'+i] = 'no-valid-items';
-      return list;
-    } catch(e) { failures['rss'+i] = probeError(e); return []; }
-  }));
+  // Pace the scheduled refresh. Never retry a rate-limited feed in the same run.
+  const feeds = monitored.map(()=>[]);
+  const rssBackoff = {};
+  const previous = priorHealth?.data?.rssBackoff || {};
+  for (let start=0; start<monitored.length; start+=2) {
+    if (start && useRss) await new Promise(resolve=>setTimeout(resolve,250));
+    await Promise.all(monitored.slice(start,start+2).map(async (id,offset)=>{
+      const i = start+offset, key = 'rss'+i;
+      const last = previous[id];
+      if (last?.until > Date.now()) {
+        rssBackoff[id] = last;
+        failures[key] = 'cooldown';
+        return;
+      }
+      try {
+        feeds[i] = await channelItems(id);
+        if (!feeds[i].length) failures[key] = 'no-valid-items';
+      } catch(e) {
+        failures[key] = probeError(e);
+        if (failures[key] === 429) {
+          const strikes = Math.min(4,(last?.strikes || 0)+1);
+          const until = Date.now()+INTERVAL*2**strikes;
+          rssBackoff[id] = {strikes,until:Math.max(until,Number.isFinite(e.retryAt) ? e.retryAt : 0)};
+        }
+      }
+    }));
+  }
   const id = batches.flat()[0]?.videoId || feeds.flat()[0]?.videoId ||
     usable(priorApi,Date.now())[0]?.videoId || usable(priorRss,Date.now())[0]?.videoId;
   const primaryVideo = !id ? null : useRss
@@ -390,17 +416,19 @@ export async function checkFeeds(env, scheduledTime = null) {
     available:new Set([...api,...rss].map(v=>v.videoId)).size};
   const runs = priorHealth?.data?.runs || [];
   if (Number.isFinite(scheduledTime) && !runs.some(run=>run.scheduledTime===scheduledTime)) runs.push(summary);
-  const status = {...summary,failures,runs:runs.sort((a,b)=>a.scheduledTime-b.scheduledTime).slice(-48)};
+  const status = {...summary,failures,rssBackoff,runs:runs.sort((a,b)=>a.scheduledTime-b.scheduledTime).slice(-48)};
   await saveState(db,'health',status);
   return status;
 }
 
 async function healthResponse(db) {
   const row = await readState(db,'health');
-  const {runs=[],...data} = row?.data || {};
+  const {runs=[],rssBackoff={},...data} = row?.data || {};
+  const retryTimes = Object.values(rssBackoff).map(x=>x.until).filter(t=>t>Date.now());
   const last = runs.at(-1)?.scheduledTime || null;
   const scheduler = !last ? 'unverified' : Date.now()-last > INTERVAL+10*60000 ? 'late' : 'on-time';
-  return Response.json({version:'4.2.0',checkedAt:row?.updated ?? null,...data,
+  return Response.json({version:'4.2.1',checkedAt:row?.updated ?? null,...data,
+    coolingChannels:retryTimes.length,nextRetryAfter:retryTimes.length ? Math.min(...retryTimes) : null,
     scheduler,lastScheduledAt:last,intervalMinutes:30,recordedRuns:runs.length,
     missedIntervals:runs.slice(1).reduce((n,r,i)=>n+Math.max(0,Math.round((r.scheduledTime-runs[i].scheduledTime)/INTERVAL)-1),0),
     recent:runs.slice(-4)}, {headers:{'Cache-Control':'no-store'}});
@@ -529,7 +557,7 @@ export default {
       }
       const active = open || await authorized(request, env.DB);
       if (url.pathname === '/session') return reply(null, {
-        status: active ? 204 : 401, headers: { 'X-ThoTube-Version': '4.2.0' }
+        status: active ? 204 : 401, headers: { 'X-ThoTube-Version': '4.2.1' }
       });
       if (url.pathname === '/activate') return active ? redirect('/') : activationPage();
       if (!active) {

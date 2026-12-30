@@ -127,3 +127,8 @@ Cloudflare đã tự chạy lúc 22:30 ngày 29/12/2026 giờ Việt Nam trên 4
 - Tái hiện và sửa dấu phát trong hàng chờ khi tự chuyển bài lúc thư viện đang mở. Gỡ lắng nghe khi đóng thư viện.
 - Thêm kiểm thử một nguồn RSS trả 429, dữ liệu còn hạn của nguồn đó vẫn được giữ. Quan sát production có 13/14 kênh phản hồi và 276 video.
 - 11 bài Node đạt, kiểm tra Chromium, WebKit, bộ lọc cục bộ và công khai đạt. WAV im lặng chạy trên Chromium, WebKit Windows chỉ kiểm tra giao diện báo lỗi tệp. Chưa xác minh iPhone thật. Chưa phát hành bản sửa.
+
+## 4.2.1
+
+- Tích hợp sửa nhắc cập nhật và hàng chờ từ PR #18. Điều tiết RSS theo cặp, giãn 250 ms giữa các cặp trên nguồn RSS. Khi nhận 429, giữ dữ liệu còn hạn, tạm dừng riêng kênh đó qua D1, chờ ít nhất 1 giờ và tôn trọng Retry-After lâu hơn. Tăng dần tới 8 giờ nếu liên tiếp bị giới hạn. Lịch tổng vẫn 30 phút.
+- Kiểm thử phản hồi 429 yêu cầu chờ 90 phút, lượt sau chỉ gọi 13 nguồn, khi hết hạn khôi phục 14. Đạt 11/11 bài Node, Chromium, WebKit giao diện và kiểm thử WAV Chromium. WebKit Windows không phát được tệp mẫu. Chưa kiểm tra iPhone thật.
