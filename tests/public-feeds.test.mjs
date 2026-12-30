@@ -180,11 +180,12 @@ test('RSS index stays usable without blocked search or detail endpoints and repo
   const read=path=>worker.fetch(new Request('https://local.example'+path),env);
   const original=global.fetch;
   t.after(()=>{global.fetch=original});
-  let blocked=0,offline=false;
+  let blocked=0,offline=false,limited=false,count=0;
   global.fetch=async input=>{
     const u=new URL(input);
     if(u.pathname==='/api/v1/trending')return Response.json([{title:'Popular',videoId:'12345678901'}]);
     if(u.pathname==='/oembed')return Response.json({provider_name:'YouTube',type:'video',title:'New'});
+    if(limited && u.pathname==='/feeds/videos.xml' && count++===11) return new Response(null,{status:429});
     if(u.pathname==='/feeds/videos.xml')return offline ? new Response(null,{status:503}):
       new Response('<entry><yt:videoId>abc12345678</yt:videoId><title>Nhạc trẻ · Bolero trữ tình · Karaoke beat chuẩn</title><name>Kênh</name></entry>');
     blocked++;
@@ -201,6 +202,13 @@ test('RSS index stays usable without blocked search or detail endpoints and repo
   assert.equal((await catalog.json())[0].videoId,'abc12345678');
   const details=await read('/api/feed?action=video&id=yyyyyyyyyyy');
   assert.equal(details.headers.get('x-thotube-source'),'oembed');
+  limited=true;
+  await worker.scheduled({},env);
+  const partial=await (await read('/api/health')).json();
+  assert.equal(partial.channels,13);
+  assert.equal(partial.failures.rss11,429);
+  assert.equal(JSON.parse(rows.get('rss').body).length,14);
+  limited=false;
   offline=true;
   await worker.scheduled({},env);
   assert.equal((await (await read('/api/health')).json()).searches,0);
