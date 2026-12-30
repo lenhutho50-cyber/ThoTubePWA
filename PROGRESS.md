@@ -151,3 +151,9 @@ Cloudflare đã tự chạy lúc 22:30 ngày 29/12/2026 giờ Việt Nam trên 4
 
 - Phát hành các bản sửa bình luận, xoay màn hình, theo dõi trạng thái video và khôi phục kết nối của PR #20. Đồng bộ số phiên bản ứng dụng, tài nguyên, Worker và ghi chú trong hộp cập nhật.
 - Kiểm thử trước phát hành đạt 11/11 bài Node. Chromium và WebKit qua kiểm thử giao diện với cấu hình iPhone 16 Pro, trình phát YouTube mô phỏng. Đạt kiểm tra bộ lọc, truy cập công khai và nâng cấp. WAV im lặng đã chạy trên Chromium khi mô phỏng chuyển nền. WebKit Windows từ chối mẫu WAV, chưa xác minh máy iOS thật.
+
+## 4.2.4
+
+- Công cụ → Chẩn đoán lỗi. Mặc định tắt. Khách bật ghi, tái hiện lỗi, dừng, xem và tự chia sẻ, tải TXT hoặc sao chép. Không tự gửi hay bổ sung dịch vụ. Giới hạn 15 phút và 120 sự kiện trong sessionStorage. Hết hạn sau 24 giờ hoặc khi thay phiên bản.
+- Chỉ ghi nhãn đã định nghĩa, số giây tương đối và mã số. Không đưa URL, tên tệp, mã video, nội dung hay stack trace vào báo cáo. Ghi nhận trạng thái ứng dụng và trình phát, không đo trực tiếp âm thanh hoặc đường Bluetooth.
+- Kiểm thử Chromium và WebKit, cấu hình iPhone 16 Pro. So sánh TXT với bản xem trước, mô phỏng chia sẻ tệp và văn bản, hủy, đứng hình, lỗi 429 và 150, thay đổi mạng, ẩn trang, xóa và hết hạn. Chưa xác minh chia sẻ trên iPhone thật. WebKit Windows từ chối WAV, đã kiểm tra giao diện lỗi. Chromium phát được WAV im lặng.

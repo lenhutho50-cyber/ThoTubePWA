@@ -2472,3 +2472,23 @@ html.oled .bottom-nav { background:#090909; }
   #subModal:has(.community) {justify-content:flex-end}
   #subModal:has(.community) .sub-sheet {max-width:min(440px,63vw)}
 }
+
+#diagTile .fn-ico {color:#40c5bd}
+#diagTile.diag-active,#floatingMenuBtn.diag-active {box-shadow:inset 0 0 0 2px #ee394e}
+#diagTile.diag-active .fn-lbl {color:#f05160}
+#subModal:has(.diag) .sub-sheet {background:var(--bg);color:var(--text);display:flex;flex-direction:column;max-height:calc(94dvh - var(--top-safe) - var(--bot-safe))}
+#subModal:has(.diag) .sub-modal-body {overflow-y:auto;min-height:0;overscroll-behavior:contain;padding-bottom:10px}
+.diag {font-size:14px;line-height:1.45}
+.diag-head {padding:14px;border-radius:16px;background:var(--surface-2)}
+.diag-head b {font-size:16px}
+.diag p {margin:10px 0}
+.diag-head p {margin:4px 0 0}
+.diag small,.diag-head p {color:var(--muted)}
+.diag button {border:none;background:var(--surface-2);color:var(--text);font-size:15px;font-weight:600;border-radius:14px;padding:10px;width:100%;min-height:44px;margin:5px 0;cursor:pointer}
+.diag [hidden] {display:none!important}
+.diag-row {display:flex;gap:8px}
+.diag label {display:block;font-weight:bold;margin-bottom:6px}
+#diagPreview {width:100%;resize:vertical;background:var(--surface);color:var(--text);font:16px/1.4 monospace;min-height:110px;height:21dvh;padding:10px;border-radius:12px;border:1px solid var(--border)}
+#diagToggle,#diagShare {background:#c51933;color:#fff}
+#diagClear {background:transparent;color:light-dark(#b3152b,#ff8592)}
+#diagNotice {font-weight:600;margin-bottom:6px}
