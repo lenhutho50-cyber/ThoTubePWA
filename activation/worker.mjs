@@ -427,7 +427,7 @@ async function healthResponse(db) {
   const retryTimes = Object.values(rssBackoff).map(x=>x.until).filter(t=>t>Date.now());
   const last = runs.at(-1)?.scheduledTime || null;
   const scheduler = !last ? 'unverified' : Date.now()-last > INTERVAL+10*60000 ? 'late' : 'on-time';
-  return Response.json({version:'4.2.4',checkedAt:row?.updated ?? null,...data,
+  return Response.json({version:'4.3.0',checkedAt:row?.updated ?? null,...data,
     coolingChannels:retryTimes.length,nextRetryAfter:retryTimes.length ? Math.min(...retryTimes) : null,
     scheduler,lastScheduledAt:last,intervalMinutes:30,recordedRuns:runs.length,
     missedIntervals:runs.slice(1).reduce((n,r,i)=>n+Math.max(0,Math.round((r.scheduledTime-runs[i].scheduledTime)/INTERVAL)-1),0),
@@ -557,7 +557,7 @@ export default {
       }
       const active = open || await authorized(request, env.DB);
       if (url.pathname === '/session') return reply(null, {
-        status: active ? 204 : 401, headers: { 'X-ThoTube-Version': '4.2.4', 'X-ThoTube-Notes': encodeURIComponent('Vào Công cụ → Chẩn đoán lỗi để ghi sự cố, xem trước và chia sẻ báo cáo khi cần hỗ trợ.') }
+        status: active ? 204 : 401, headers: { 'X-ThoTube-Version': '4.3.0', 'X-ThoTube-Notes': encodeURIComponent('Nhạc của tôi có trình phát âm thanh riêng. Cải thiện toàn màn hình, thu nhỏ và điều khiển nhạc. YouTube nhúng không hỗ trợ phát nền.') }
       });
       if (url.pathname === '/activate') return active ? redirect('/') : activationPage();
       if (!active) {

@@ -2492,3 +2492,54 @@ html.oled .bottom-nav { background:#090909; }
 #diagToggle,#diagShare {background:#c51933;color:#fff}
 #diagClear {background:transparent;color:light-dark(#b3152b,#ff8592)}
 #diagNotice {font-weight:600;margin-bottom:6px}
+
+/* Keep the video, controls and scrollable results in separate, adjacent regions. */
+@media (orientation: portrait) {
+  body.has-mini-player {
+    --dock-base: calc(max(10px, var(--bot-safe) - 10px) + 66px);
+    --dock-height: max(200px, min(56.25vw, 225px));
+  }
+  body.has-mini-player:has(.audio-only) { --dock-height: 0px; }
+  body.has-mini-player:has([data-mode="native"]:not(.audio-only)) { --dock-height: min(56.25vw, 210px); }
+  body.has-mini-player .main-content {
+    margin-bottom: calc(var(--dock-base) + 54px + var(--dock-height));
+    padding-bottom: 12px;
+    min-height: 0;
+  }
+  body.has-mini-player .watch-section.is-mini {
+    left: 0;
+    right: 0;
+    bottom: calc(var(--dock-base) + 54px);
+    width: min(100%, 400px);
+    margin-inline: auto;
+    border: none;
+    border-radius: 14px 14px 0 0;
+    box-shadow: none;
+  }
+  body.has-mini-player .watch-section.is-mini .player-stage { height: var(--dock-height); }
+  body.has-mini-player .mini-player-bar {
+    inset-inline: 0;
+    max-width: 400px;
+    bottom: var(--dock-base);
+    height: 54px;
+    border-radius: 0 0 14px 14px;
+    background: var(--surface);
+    box-shadow: none;
+  }
+  body.has-mini-player:has(.audio-only) .mini-player-bar { border-radius: 14px; }
+  body.has-mini-player:not(:has(.audio-only)) .mini-player-info img { display: none; }
+}
+.watch-section.audio-only.is-mini { display: none; }
+@media (orientation: landscape) {
+  body.in-app-fullscreen .player-sticky-wrap {
+    --edge: calc(max(var(--left-safe), var(--right-safe)) + 52px);
+    padding: var(--top-safe) var(--edge) var(--bot-safe);
+  }
+  body.in-app-fullscreen .fullscreen-exit { right: calc(4px + var(--right-safe)); }
+}
+#singBtn { order: -1; }
+#watchFullscreenBtn { order: -2; }
+
+@media (orientation: landscape) and (max-height: 600px) and (min-width: 540px) {
+  body.has-mini-player:has(.audio-only) { --mini-bottom: calc((100dvh - 54px) / 2); }
+}

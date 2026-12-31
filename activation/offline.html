@@ -8,17 +8,18 @@
   html{color-scheme:dark;background:#0f0f0f;color:white;font:16px system-ui}
   body{max-width:520px;margin:auto;padding:max(env(safe-area-inset-top),24px) 16px max(env(safe-area-inset-bottom),24px)}
   h1{font-size:22px}p{line-height:1.5;color:#ddd}a{color:white}
-  video,button{width:100%;border-radius:14px;margin:5px 0}
+  audio,video,button{width:100%;border-radius:14px;margin:5px 0}
   video{max-height:40vh;background:black}button{background:#242424;color:white;border:0;font:inherit;text-align:left;min-height:48px;padding:12px;overflow-wrap:anywhere}
 </style>
 <h1>Tho Tube · Nhạc Tệp iPhone</h1>
 <p id="status" role="status">Đang ngoại tuyến. Bạn vẫn có thể phát các tệp đã lưu trên máy.</p>
 <p><a href="/">Kết nối lại Tho Tube</a></p>
+<audio controls hidden></audio>
 <video controls playsinline hidden></video>
 <div id="list"></div>
 <script>
   const statusEl = document.querySelector('#status');
-  const player = document.querySelector('video');
+  let player;
   const list = document.querySelector('#list');
   let currentURL, selected = 0;
   const failure = () => { statusEl.textContent = 'Không đọc được thư viện. Hãy mở lại Tho Tube khi có mạng.'; };
@@ -45,12 +46,22 @@
             if (seq !== selected) return;
             const rec = req.result;
             if (!rec) return failure();
+            if (player) {
+              player.pause();
+              player.removeAttribute('src');
+              player.load();
+              player.hidden = true;
+            }
             if (currentURL) URL.revokeObjectURL(currentURL);
-            currentURL = URL.createObjectURL(rec.blob || new Blob([rec.bytes], {type:rec.mimeType}));
+            const blob = rec.blob || new Blob([rec.bytes], {type:rec.mimeType});
+            const music = blob.type.startsWith('audio/') || (!blob.type && /^(mp3|m4a|aac|wav|flac|ogg|opus)$/i.test(item.format));
+            player = document.querySelector(music ? 'audio' : 'video');
+            try { if (navigator.audioSession) navigator.audioSession.type = music ? 'playback' : 'auto'; } catch (_) {}
+            currentURL = URL.createObjectURL(blob);
             player.hidden = false;
             player.src = currentURL;
             statusEl.textContent = item.title;
-            player.play().catch(() => { statusEl.textContent = 'Chạm nút phát để nghe ' + item.title; });
+            player.play().catch(() => { if (seq === selected) statusEl.textContent = 'Chạm nút phát để nghe ' + item.title; });
           };
         };
         list.append(button);

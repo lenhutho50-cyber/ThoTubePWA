@@ -157,3 +157,10 @@ Cloudflare đã tự chạy lúc 22:30 ngày 29/12/2026 giờ Việt Nam trên 4
 - Công cụ → Chẩn đoán lỗi. Mặc định tắt. Khách bật ghi, tái hiện lỗi, dừng, xem và tự chia sẻ, tải TXT hoặc sao chép. Không tự gửi hay bổ sung dịch vụ. Giới hạn 15 phút và 120 sự kiện trong sessionStorage. Hết hạn sau 24 giờ hoặc khi thay phiên bản.
 - Chỉ ghi nhãn đã định nghĩa, số giây tương đối và mã số. Không đưa URL, tên tệp, mã video, nội dung hay stack trace vào báo cáo. Ghi nhận trạng thái ứng dụng và trình phát, không đo trực tiếp âm thanh hoặc đường Bluetooth.
 - Kiểm thử Chromium và WebKit, cấu hình iPhone 16 Pro. So sánh TXT với bản xem trước, mô phỏng chia sẻ tệp và văn bản, hủy, đứng hình, lỗi 429 và 150, thay đổi mạng, ẩn trang, xóa và hết hạn. Chưa xác minh chia sẻ trên iPhone thật. WebKit Windows từ chối WAV, đã kiểm tra giao diện lỗi. Chromium phát được WAV im lặng.
+
+## 4.3.0
+
+- Nhạc của tôi và thư viện ngoại tuyến dùng audio riêng cho nhạc, chọn Audio Session playback khi có hỗ trợ. Dùng lại điều khiển Media Session và một đồ thị EQ cho các nguồn cá nhân. Không tự phát lại sau khi người dùng dừng.
+- Mini Player dọc có vùng riêng phía dưới danh sách, chỉ hiện thanh điều khiển với tệp nhạc. Video ngang cân giữa hai lề và dành chỗ cho nút thoát bên cạnh. Ẩn chat của video thường, đưa danh mục đã chọn vào tầm nhìn.
+- Node 11/11, kiểm tra mở công khai và bộ lọc với dữ liệu mô phỏng đạt. Chromium phát WAV im lặng khi giả lập chuyển nền, kiểm tra hàng đợi, EQ, ngoại tuyến, chuyển phiên bản và thu nhỏ. WebKit Windows thiếu AudioContext để chuyển MP3 và không phát được WAV mẫu.
+- Cần iPhone thật để xác minh âm thanh, khóa máy, đổi bài khi khóa, Bluetooth và xoay khi mở từ màn hình chính. Không bổ sung phát nền YouTube. Không cần IPA hoặc gia hạn.

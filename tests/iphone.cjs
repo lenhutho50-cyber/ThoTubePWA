@@ -12,7 +12,7 @@ let offline = false;
 const server = http.createServer(async (req, res) => {
   if (offline) return req.socket.destroy();
   let file = new URL(req.url, 'http://localhost').pathname;
-  if (file === '/session') return res.writeHead(204, { 'X-ThoTube-Version': '4.2.4' }).end();
+  if (file === '/session') return res.writeHead(204, { 'X-ThoTube-Version': '4.3.0' }).end();
   if (file === '/') file = '/index.html';
   if (!/^\/[.\w/-]+$/.test(file) || file.includes('..')) return res.writeHead(404).end();
   try {
@@ -32,14 +32,20 @@ async function practice(p) {
   wav.writeUInt32LE(16,16); wav.writeUInt16LE(1,20); wav.writeUInt16LE(1,22);
   wav.writeUInt32LE(8000,24); wav.writeUInt32LE(16000,28); wav.writeUInt16LE(2,32);
   wav.writeUInt16LE(16,34); wav.write('data',36); wav.writeUInt32LE(wav.length-44,40);
-  const media = p.locator('#nativeVideoPlayer');
+  const media = p.locator('#nativeAudioPlayer');
   await p.locator('#libraryShortcut').click();
   await p.locator('#offPickFilesBtn').waitFor();
   await p.locator('#localAudioInput').setInputFiles(['Đường về nhà','Khúc hát mùa hè','Ngày mới'].map(t=>({name:t+'.wav',mimeType:'audio/wav',buffer:wav})));
   await p.locator('#audioDeck').waitFor();
-  await p.waitForFunction(()=>!document.querySelector('video').paused);
+  await p.waitForFunction(()=>!document.querySelector('#nativeAudioPlayer').paused);
   assert.ok(await p.locator('#watchOfficial').isHidden());
   await capture('audio');
+  await p.locator('#minimizeWatchBtn').click();
+  await p.locator('#miniPlayerBar').waitFor();
+  assert.ok(await p.locator('#playerStage').isHidden());
+  assert.ok(await media.evaluate(el=>!el.paused));
+  await p.locator('#miniPlayerInfo').click();
+  await p.locator('#audioDeck').waitFor();
   // Exercise the app lifecycle, without pretending to suspend a real iOS process.
   await p.evaluate(()=>{
     window.qaBackground=hidden=>{
@@ -73,7 +79,7 @@ async function practice(p) {
   await p.locator('#practiceLoop').click();
   await p.locator('#deckPlay').click();
   await media.evaluate(e=>e.currentTime=7.1);
-  await p.waitForFunction(()=>document.querySelector('video').currentTime < 6);
+  await p.waitForFunction(()=>document.querySelector('#nativeAudioPlayer').currentTime < 6);
   assert.ok(await media.evaluate(e=>e.currentTime>=4));
   await capture('loop');
   await p.locator('[data-tool=pitch]').click();
@@ -186,25 +192,25 @@ async function run(engine) {
     await p.locator('#offListWrap .dc-job-title').waitFor();
     assert.equal(await p.evaluate(() => window.reads), 1);
     await p.locator('#offListWrap').getByText('Phát', { exact: true }).click();
-    await p.waitForFunction(() => document.getElementById('nativeVideoPlayer').readyState >= 1);
+    await p.waitForFunction(() => document.getElementById('nativeAudioPlayer').readyState >= 1);
     const announce = detail => p.evaluate(detail => window.dispatchEvent(new CustomEvent('thotube:version', {detail})),detail);
     await announce('4.2.3');
     assert.ok(await p.locator('#updateBanner').isHidden(), 'ignore an older Cloudflare edge');
-    await p.evaluate(() => window.dispatchEvent(new CustomEvent('thotube:version', { detail: '4.2.5' })));
+    await p.evaluate(() => window.dispatchEvent(new CustomEvent('thotube:version', { detail: '4.3.1' })));
     await p.locator('#updateBanner').waitFor();
-    await p.evaluate(()=>window.dispatchEvent(new CustomEvent('thotube:notes',{detail:{version:'4.2.10',text:'QA <img src=x>'}})));
-    await announce('4.2.10');
+    await p.evaluate(()=>window.dispatchEvent(new CustomEvent('thotube:notes',{detail:{version:'4.3.10',text:'QA <img src=x>'}})));
+    await announce('4.3.10');
     assert.equal(await p.locator('#releaseNotes').innerText(),'QA <img src=x>');
     assert.equal(await p.locator('#releaseNotes img').count(),0);
-    await announce('4.2.5');
-    assert.match(await p.locator('#updateBanner strong').innerText(), /4[.]2[.]10/);
+    await announce('4.3.1');
+    assert.match(await p.locator('#updateBanner strong').innerText(), /4[.]3[.]10/);
     await p.locator('#applyUpdateBtn').click();
     await p.locator('#watchSection[data-mode=native]').waitFor();
     console.log(engine.name(), 'migration, MP3 worker, catalog-only search, playback and update guard passed');
     offline = true;
     await p.reload({ waitUntil: 'domcontentloaded' });
     await p.locator('#list button').click();
-    await p.waitForFunction(() => document.querySelector('video').readyState >= 1);
+    await p.waitForFunction(() => document.querySelector('audio').readyState >= 1);
     offline = false;
     await p.locator('a[href="/"]').click();
     await p.locator('#brandHomeBtn').waitFor();
