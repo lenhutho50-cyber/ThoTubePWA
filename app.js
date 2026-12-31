@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = '4.2.4';
+  const APP_VERSION = '4.3.0';
   const activatedBuild = !!document.querySelector('script[src="/session-guard.js"]');
   const VIDEO_ID = /^[A-Za-z0-9_-]{11}$/;
   const API_CACHE_MS = 120_000;
@@ -76,6 +76,7 @@
     filters: [],
     dryGain: null,
     wetGain: null,
+    sources: new WeakMap(),
     wiredEl: null
   };
 
@@ -101,6 +102,8 @@
     ytPlayerMount: $('ytPlayerMount'),
     feedSection: $('feedSection'),
     nativeVideoPlayer: $('nativeVideoPlayer'),
+    nativeAudioPlayer: $('nativeAudioPlayer'),
+    get localPlayer() { return state.audioOnly ? this.nativeAudioPlayer : this.nativeVideoPlayer; },
     playerBuffering: $('playerBuffering'),
     playerErrorOverlay: $('playerErrorOverlay'),
     playerErrorMsg: $('playerErrorMsg'),
@@ -928,6 +931,12 @@
     document.querySelectorAll('.chip').forEach((chip) => {
       const active = chip.dataset.cat === category;
       chip.classList.toggle('active', active);
+      if (active) {
+        const bar = els.chipsBar;
+        const dx = chip.getBoundingClientRect().left - bar.getBoundingClientRect().left;
+        if (dx < 0 || dx + chip.offsetWidth > bar.clientWidth)
+          bar.scrollLeft += dx - (bar.clientWidth - chip.offsetWidth) / 2;
+      }
       chip.setAttribute('aria-pressed', String(active));
     });
   }
@@ -2089,9 +2098,9 @@
     if (mode !== 'yt') $('watchOfficial').removeAttribute('href');
     els.watchSection.dataset.mode = mode;
     els.ytPlayerMount.classList.toggle('hidden', mode !== 'yt');
-    els.nativeVideoPlayer.classList.toggle('hidden', mode !== 'native');
-    els.watchPipBtn.classList.toggle('hidden', mode !== 'native' ||
-      !(document.pictureInPictureEnabled || els.nativeVideoPlayer.webkitSupportsPresentationMode?.('picture-in-picture')));
+    els.nativeVideoPlayer.classList.toggle('hidden', mode !== 'native' || state.audioOnly);
+    els.watchPipBtn.classList.toggle('hidden', mode !== 'native' || state.audioOnly ||
+      !(document.pictureInPictureEnabled || els.localPlayer.webkitSupportsPresentationMode?.('picture-in-picture')));
     els.playLocalBtn.classList.toggle('hidden', mode !== 'native');
     $('singBtn').textContent = mode === 'native' ? 'Thư viện' : 'Karaoke';
     els.watchSection.classList.toggle('hidden', mode === 'none');
@@ -2111,11 +2120,11 @@
 
   function saveLocalPosition() {
     if (state.playerMode !== 'native' || !state.localFileKey) return;
-    if (els.nativeVideoPlayer.ended) {
+    if (els.localPlayer.ended) {
       writeStorage(state.localFileKey, null);
       return;
     }
-    const sec = els.nativeVideoPlayer.currentTime;
+    const sec = els.localPlayer.currentTime;
     if (!Number.isFinite(sec) || sec < 3) return;
     try { localStorage.setItem(state.localFileKey, String(Math.floor(sec))); } catch (_) {}
   }
@@ -2129,20 +2138,39 @@
     return Number.isFinite(val) && val > 3 ? val : 0;
   }
 
+  let previousAudioType;
+  function setMusicSession(enable) {
+    try {
+      const session = navigator.audioSession;
+      if (!session) return;
+      if (enable && previousAudioType === undefined) {
+        previousAudioType = session.type || 'auto';
+        session.type = 'playback';
+      } else if (!enable && previousAudioType !== undefined) {
+        session.type = previousAudioType;
+        previousAudioType = undefined;
+      }
+    } catch (_) { previousAudioType = undefined; }
+  }
+
   function stopNativeVideo() {
     resetLoop();
     $('audioDeck').classList.add('hidden');
-    els.nativeVideoPlayer.controls = true;
+    els.localPlayer.controls = true;
     cancelAudioRecovery();
     saveLocalPosition();
     state.localFileKey = '';
     state.activeNativeBlob = null;
     state.activeNativeFile = null;
     try {
-      els.nativeVideoPlayer.pause();
-      els.nativeVideoPlayer.removeAttribute('src');
-      els.nativeVideoPlayer.load();
+      els.localPlayer.pause();
+      els.localPlayer.onloadedmetadata = null;
+      els.localPlayer.removeAttribute('src');
+      els.localPlayer.load();
     } catch (_) {}
+    setMusicSession(false);
+    state.audioOnly = false;
+    els.watchSection.classList.remove('audio-only');
     if (state.activeBlobUrl) {
       try { URL.revokeObjectURL(state.activeBlobUrl); } catch (_) {}
       state.activeBlobUrl = null;
@@ -2157,6 +2185,7 @@
     setWatchLayout(false);
     els.watchTitle.textContent = item.title;
     const online = state.playerMode === 'yt';
+    els.watchLiveChatBtn.classList.toggle('hidden', !online || !item.isLive);
     const comments = $('watchComments');
     if (comments) {
       comments.classList.toggle('hidden',!online || !!item.isLive);
@@ -2219,7 +2248,7 @@
   }
 
   function markLoop() {
-    const el = els.nativeVideoPlayer;
+    const el = els.localPlayer;
     if (state.playerMode !== 'native' || !Number.isFinite(el.duration)) return showToast('Chờ tệp tải xong');
     if (loopEnd !== null) return resetLoop();
     if (loopStart === null) {
@@ -2243,14 +2272,14 @@
     const next = state.localQueue[index+1] || (state.localRepeat === 'all' && state.localQueue[0]);
     $('localNextTitle').textContent = state.localRepeat === 'one' ? 'Lặp một bài'
       : state.localShuffle && size > 1 ? 'Trộn bài' : next ? 'Tiếp · ' + entryName(next) : 'Chọn thêm bài';
-    const audio = els.nativeVideoPlayer;
+    const audio = els.localPlayer;
     $('deckPlay').setAttribute('aria-label',audio.paused ? 'Phát' : 'Tạm dừng');
     $('deckPlay').querySelector('path').setAttribute('d',audio.paused ? 'M6 3v18l15-9z' : 'M5 4h5v16H5zM14 4h5v16h-5z');
   }
 
   function syncSeek() {
     if (state.playerMode !== 'native' || $('audioDeck').classList.contains('hidden')) return;
-    const el = els.nativeVideoPlayer;
+    const el = els.localPlayer;
     const duration = Number.isFinite(el.duration) ? el.duration : 0;
     const seek = $('deckSeek');
     seek.disabled = !duration;
@@ -2268,7 +2297,7 @@
     $('deckSeek').oninput = e => {
       const pos = Number(e.target.value);
       if (loopEnd !== null && (pos < loopStart || pos > loopEnd)) resetLoop();
-      els.nativeVideoPlayer.currentTime = pos;
+      els.localPlayer.currentTime = pos;
       syncSeek();
     };
     $('localListBtn').onclick = openOfflineLibraryModal;
@@ -2280,9 +2309,9 @@
 
   function applyNativeRate() {
     const pitched = state.pitch !== 0;
-    els.nativeVideoPlayer.preservesPitch = !pitched;
-    els.nativeVideoPlayer.webkitPreservesPitch = !pitched;
-    els.nativeVideoPlayer.playbackRate = pitched ? Math.pow(2, state.pitch / 12) : state.speed;
+    els.localPlayer.preservesPitch = !pitched;
+    els.localPlayer.webkitPreservesPitch = !pitched;
+    els.localPlayer.playbackRate = pitched ? Math.pow(2, state.pitch / 12) : state.speed;
   }
 
   let localRequest = 0;
@@ -2324,6 +2353,9 @@
     state.activeNativeFile = entry;
     const resumeSec = getLocalPosition(pseudoFile);
     const staySmall = keepMini && state.isMinimized;
+    state.audioOnly = blob.type.startsWith('audio/') ||
+      (!blob.type.startsWith('video/') && /\.(mp3|m4a|aac|wav|flac|ogg|opus)$/i.test(pseudoFile.name));
+    els.watchSection.classList.toggle('audio-only', state.audioOnly);
     setMediaMode('native');
     enterWatch({
       videoId: null,
@@ -2339,17 +2371,17 @@
     els.miniPlayerThumb.src = entry.thumbnail || './icons/icon-192.png?v=2';
     closeLiveChat();
     clearPlayerOverlays();
-    els.nativeVideoPlayer.src = url;
+    els.localPlayer.src = url;
     if (resumeSec > 0) {
-      els.nativeVideoPlayer.addEventListener('loadedmetadata', () => {
-        if (state.activeBlobUrl === url && state.playerMode === 'native' && Number.isFinite(els.nativeVideoPlayer.duration) && resumeSec < els.nativeVideoPlayer.duration - 3) {
-          try { els.nativeVideoPlayer.currentTime = resumeSec; } catch (_) {}
+      els.localPlayer.onloadedmetadata = () => {
+        if (state.activeBlobUrl === url && state.playerMode === 'native' && Number.isFinite(els.localPlayer.duration) && resumeSec < els.localPlayer.duration - 3) {
+          try { els.localPlayer.currentTime = resumeSec; } catch (_) {}
         }
-      }, { once: true });
+      };
     }
     applyNativeRate();
     // Keep the native media path until an effect actually needs a graph.
-    if (audioGraph.wiredEl || state.vocalSuppress || (state.eqEnabled && state.eqBands.some(Boolean))) {
+    if (audioGraph.sources.has(els.localPlayer) || state.vocalSuppress || (state.eqEnabled && state.eqBands.some(Boolean))) {
       setupWebAudioForNativePlayer();
     }
     playNative();
@@ -2364,9 +2396,9 @@
 
   function recoverAudio() {
     const ctx = audioGraph.ctx;
-    const el = els.nativeVideoPlayer;
+    const el = els.localPlayer;
     const url = state.activeBlobUrl;
-    if (!ctx || ctx.state === 'running' || el.paused || !url || state.playerMode !== 'native') {
+    if (audioGraph.wiredEl !== el || !ctx || ctx.state === 'running' || el.paused || !url || state.playerMode !== 'native') {
       cancelAudioRecovery();
       return;
     }
@@ -2386,10 +2418,12 @@
   function playNative() {
     const url = state.activeBlobUrl;
     if (!url || state.playerMode !== 'native') return;
-    const playback = els.nativeVideoPlayer.play();
+    if (state.audioOnly) setMusicSession(true);
+    const playback = els.localPlayer.play();
     recoverAudio();
     return playback.catch(() => {
-      if (state.activeBlobUrl === url && els.nativeVideoPlayer.paused) {
+      if (state.activeBlobUrl === url && els.localPlayer.paused) {
+        setMusicSession(false);
         syncMiniPlayback(false);
         updateMediaPositionState();
       }
@@ -2457,7 +2491,7 @@
 
   // ---- WebAudio DSP ----
   function setupWebAudioForNativePlayer() {
-    const el = els.nativeVideoPlayer;
+    const el = els.localPlayer;
     if (audioGraph.wiredEl === el && audioGraph.ctx) {
       recoverAudio();
       applyDspToGraph();
@@ -2478,7 +2512,20 @@
           }
         });
       }
-      const src = ctx.createMediaElementSource(el);
+      let src = audioGraph.sources.get(el);
+      if (!src) {
+        src = ctx.createMediaElementSource(el);
+        audioGraph.sources.set(el, src);
+      }
+      if (audioGraph.input) {
+        audioGraph.src.disconnect();
+        src.connect(audioGraph.input);
+        audioGraph.wiredEl = el;
+        audioGraph.src = src;
+        recoverAudio();
+        applyDspToGraph();
+        return;
+      }
       const subsonic = ctx.createBiquadFilter();
       subsonic.type = 'highpass';
       subsonic.frequency.value = 30;
@@ -2490,6 +2537,7 @@
         f.gain.value = state.eqBands[idx] || 0;
         return f;
       });
+      audioGraph.input = subsonic;
       src.connect(subsonic);
       subsonic.connect(filters[0]);
       for (let i = 0; i < filters.length - 1; i++) filters[i].connect(filters[i + 1]);
@@ -2550,7 +2598,7 @@
   }
 
   function applyDspToGraph() {
-    if (!audioGraph.ctx) return;
+    if (!audioGraph.ctx || audioGraph.wiredEl !== els.localPlayer) return;
     const time = audioGraph.ctx.currentTime;
     const gains = state.eqEnabled ? state.eqBands : EQ_FREQS.map(() => 0);
     audioGraph.filters.forEach((filter, i) => {
@@ -2568,14 +2616,14 @@
   }
 
   function seekNativeBy(delta) {
-    if (state.playerMode !== 'native' || !Number.isFinite(els.nativeVideoPlayer.duration)) return;
-    els.nativeVideoPlayer.currentTime = Math.max(0, Math.min(els.nativeVideoPlayer.duration, els.nativeVideoPlayer.currentTime + delta));
+    if (state.playerMode !== 'native' || !Number.isFinite(els.localPlayer.duration)) return;
+    els.localPlayer.currentTime = Math.max(0, Math.min(els.localPlayer.duration, els.localPlayer.currentTime + delta));
     updateMediaPositionState();
   }
 
   function updateMediaPositionState() {
     if (!('mediaSession' in navigator) || state.playerMode !== 'native') return;
-    const el = els.nativeVideoPlayer;
+    const el = els.localPlayer;
     try { navigator.mediaSession.playbackState = el.paused || el.ended ? 'paused' : 'playing'; } catch (_) {}
     try {
       if (Number.isFinite(el.duration) && el.duration > 0) {
@@ -2599,7 +2647,7 @@
       });
     } catch (_) {}
     const url = state.activeBlobUrl;
-    const el = els.nativeVideoPlayer;
+    const el = els.localPlayer;
     const actions = {
       play: playNative,
       pause: () => el.pause(),
@@ -2641,7 +2689,7 @@
   function playLocalQueueStep(step, fromAutoEnd = false) {
     if (!state.localQueue.length) return false;
     if (fromAutoEnd && state.localRepeat === 'one') {
-      els.nativeVideoPlayer.currentTime = 0;
+      els.localPlayer.currentTime = 0;
       playNative();
       return true;
     }
@@ -2969,7 +3017,7 @@
     state.sleepMinutes = 0;
     els.tileSleep.classList.remove('highlight');
     if (state.playerMode === 'yt') state.ytPlayer?.pauseVideo?.();
-    if (state.playerMode === 'native') els.nativeVideoPlayer.pause();
+    if (state.playerMode === 'native') els.localPlayer.pause();
     showToast('Đã hết giờ hẹn tắt Tho Tube');
   }
 
@@ -3019,7 +3067,7 @@
         buttons.forEach((button,i) => button.setAttribute('aria-pressed', String(names[i] === state.eqPreset)));
         $('studioEnabled').checked = state.eqEnabled;
         const needsGraph = state.vocalSuppress || (state.eqEnabled && state.eqBands.some(Boolean));
-        if (needsGraph && !audioGraph.ctx) setupWebAudioForNativePlayer();
+        if (needsGraph && audioGraph.wiredEl !== els.localPlayer) setupWebAudioForNativePlayer();
         $('studioStatus').textContent = !needsGraph || audioGraph.ctx ? '' : 'Không thể mở bộ xử lý âm thanh trên trình duyệt này.';
         applyDspToGraph();
       }
@@ -3079,7 +3127,7 @@
     const isYt = !!(target?.videoId && /^[A-Za-z0-9_-]{11}$/.test(target.videoId));
     const isNativeActive = !isYt && state.playerMode === 'native' && state.activeNativeBlob instanceof Blob;
     const thumb = target?.thumbnail || (isYt ? `https://i.ytimg.com/vi/${target.videoId}/mqdefault.jpg` : './icons/icon-192.png?v=2');
-    const durText = target?.duration ? fmtMediaDur(target.duration) : (isNativeActive && Number.isFinite(els.nativeVideoPlayer.duration) ? fmtMediaDur(els.nativeVideoPlayer.duration) : '');
+    const durText = target?.duration ? fmtMediaDur(target.duration) : (isNativeActive && Number.isFinite(els.localPlayer.duration) ? fmtMediaDur(els.localPlayer.duration) : '');
     const sourceBadge = isYt
       ? 'YouTube · Lưu ngoại tuyến chính thức'
       : isNativeActive
@@ -3253,7 +3301,7 @@
             bitrate: selectedBitrate,
             title: ($('dcMp3Title').value || target?.title || 'ThoTube Audio').trim(),
             artist: ($('dcMp3Artist').value || target?.author || 'Tho Tube').trim(),
-            duration: Number.isFinite(els.nativeVideoPlayer.duration) ? els.nativeVideoPlayer.duration : Number(target?.duration || 0),
+            duration: Number.isFinite(els.localPlayer.duration) ? els.localPlayer.duration : Number(target?.duration || 0),
             thumbnail: thumb
           });
           setTab('queue');
@@ -3708,9 +3756,10 @@
         }
       });
       // Auto-advance and lock-screen controls can change tracks with the list open.
-      els.nativeVideoPlayer.addEventListener('loadedmetadata', renderList);
+      const queuePlayer = els.localPlayer;
+      queuePlayer.addEventListener('loadedmetadata', renderList);
       return () => {
-        els.nativeVideoPlayer.removeEventListener('loadedmetadata', renderList);
+        queuePlayer.removeEventListener('loadedmetadata', renderList);
         clearTimeout(debounce);
         renderId++;
         unsubscribe?.();
@@ -3744,7 +3793,7 @@
           const updatePitch = (p) => {
             state.pitch = Math.max(-6, Math.min(6, p));
             applyNativeRate();
-            const actualRatio = els.nativeVideoPlayer.playbackRate;
+            const actualRatio = els.localPlayer.playbackRate;
             if (!Number.isFinite(actualRatio) || actualRatio <= 0) return;
             $('pitchVal').textContent = state.pitch > 0 ? `+${state.pitch}` : `${state.pitch}`;
             syncToolHighlights();
@@ -3765,7 +3814,7 @@
           : [0.5, 0.75, 0.9, 1.0, 1.15, 1.25, 1.5, 2.0];
         const liveSpeed = state.playerMode === 'yt' && ytPlayerReady
           ? (state.ytPlayer?.getPlaybackRate?.() || state.speed)
-          : (state.playerMode === 'native' ? (state.pitch !== 0 ? 1.0 : els.nativeVideoPlayer.playbackRate || state.speed) : state.speed);
+          : (state.playerMode === 'native' ? (state.pitch !== 0 ? 1.0 : els.localPlayer.playbackRate || state.speed) : state.speed);
         openSubModal('Tốc độ phát', `
           <div class="preset-grid">
             ${speedOptions.map((sp) =>
@@ -3789,7 +3838,7 @@
                 state.pitch = 0;
                 state.speed = target;
                 applyNativeRate();
-                const applied = els.nativeVideoPlayer.playbackRate;
+                const applied = els.localPlayer.playbackRate;
                 if (Math.abs(applied - target) > 0.05) {
                   return showToast('Trình phát không áp dụng được tốc độ ' + target + 'x.');
                 }
@@ -3935,7 +3984,7 @@
         break;
 
       case 'vocal':
-        if (state.playerMode === 'native' && !audioGraph.ctx) setupWebAudioForNativePlayer();
+        if (state.playerMode === 'native' && audioGraph.wiredEl !== els.localPlayer) setupWebAudioForNativePlayer();
         if (state.playerMode !== 'native' || !audioGraph.ctx) {
           state.vocalSuppress = false;
           syncToolHighlights();
@@ -4215,8 +4264,8 @@
           else state.ytPlayer.playVideo();
         } catch (_) {}
       } else if (state.playerMode === 'native') {
-        if (els.nativeVideoPlayer.paused) playNative();
-        else els.nativeVideoPlayer.pause();
+        if (els.localPlayer.paused) playNative();
+        else els.localPlayer.pause();
       }
     };
 
@@ -4277,13 +4326,13 @@
     // Double-tap +-10s seek on native player
     let lastTapTime = 0;
     els.nativeVideoPlayer.addEventListener('touchend', (e) => {
-      if (state.playerMode !== 'native' || !Number.isFinite(els.nativeVideoPlayer.duration)) return;
+      if (state.playerMode !== 'native' || !Number.isFinite(els.localPlayer.duration)) return;
       const now = Date.now();
       if (now - lastTapTime < 280) {
-        const rect = els.nativeVideoPlayer.getBoundingClientRect();
+        const rect = els.localPlayer.getBoundingClientRect();
         const x = (e.changedTouches?.[0]?.clientX ?? rect.width / 2) - rect.left;
         const delta = x < rect.width / 2 ? -10 : 10;
-        els.nativeVideoPlayer.currentTime = Math.max(0, Math.min(els.nativeVideoPlayer.duration, els.nativeVideoPlayer.currentTime + delta));
+        els.localPlayer.currentTime = Math.max(0, Math.min(els.localPlayer.duration, els.localPlayer.currentTime + delta));
         showToast(delta < 0 ? '« Tua lùi 10s' : 'Tua tới 10s »');
         lastTapTime = 0;
       } else {
@@ -4354,11 +4403,11 @@
     };
     els.playLocalBtn.onclick = () => {
       if (state.playerMode !== 'native') return;
-      if (els.nativeVideoPlayer.paused) playNative();
-      else els.nativeVideoPlayer.pause();
+      if (els.localPlayer.paused) playNative();
+      else els.localPlayer.pause();
     };
     els.watchPipBtn.onclick = async () => {
-      const video = els.nativeVideoPlayer;
+      const video = els.localPlayer;
       try {
         if (document.pictureInPictureElement) await document.exitPictureInPicture();
         else if (video.requestPictureInPicture) await video.requestPictureInPicture();
@@ -4368,15 +4417,21 @@
       } catch (_) { showToast('Không thể mở cửa sổ nổi cho tệp này.'); }
     };
 
+    function onMedia(event, handler) {
+      for (const el of [els.nativeVideoPlayer, els.nativeAudioPlayer]) {
+        el.addEventListener(event, () => {
+          if (el === els.localPlayer && state.activeBlobUrl && state.playerMode === 'native') handler();
+        });
+      }
+    }
     // Native video events: aspect ratio, buffering, background position & errors
-    els.nativeVideoPlayer.addEventListener('loadedmetadata', () => {
-      const vw = els.nativeVideoPlayer.videoWidth;
-      const vh = els.nativeVideoPlayer.videoHeight;
+    onMedia('loadedmetadata', () => {
+      const vw = els.localPlayer.videoWidth;
+      const vh = els.localPlayer.videoHeight;
       if (state.playerMode !== 'native') return;
-      const audioOnly = !vw && !vh && (state.activeNativeBlob?.type.startsWith('audio/') ||
-        /\.(mp3|m4a|aac|wav|flac|ogg)$/i.test(state.activeNativeFile?.name || ''));
+      const audioOnly = state.audioOnly;
       $('audioDeck').classList.toggle('hidden', !audioOnly);
-      els.nativeVideoPlayer.controls = !audioOnly;
+      els.localPlayer.controls = !audioOnly;
       if (audioOnly) els.watchPipBtn.classList.add('hidden');
       syncSeek();
       syncLocalQueue();
@@ -4385,14 +4440,14 @@
       }
       updateMediaPositionState();
     });
-    els.nativeVideoPlayer.addEventListener('waiting', () => { if (state.playerMode === 'native') setBuffering(true); });
+    onMedia('waiting', () => { if (state.playerMode === 'native') setBuffering(true); });
     for (const event of ['playing', 'pause', 'ended']) {
-      els.nativeVideoPlayer.addEventListener(event, () => {
+      onMedia(event, () => {
         if (state.playerMode !== 'native') return;
         setBuffering(false);
         const playing = event === 'playing';
         if (playing) recoverAudio();
-        else if (els.nativeVideoPlayer.paused) cancelAudioRecovery();
+        else if (els.localPlayer.paused) cancelAudioRecovery();
         els.playLocalBtn.textContent = playing ? '⏸ Tạm dừng' : '▶ Phát tệp';
         syncMiniPlayback(playing);
         syncLocalQueue();
@@ -4400,17 +4455,17 @@
         if (event === 'pause') saveLocalPosition();
         if (event === 'ended') {
           if (loopEnd !== null) {
-            els.nativeVideoPlayer.currentTime = loopStart;
+            els.localPlayer.currentTime = loopStart;
             playNative();
           } else playLocalQueueStep(1, true);
         }
       });
     }
     let lastPosSave = 0;
-    els.nativeVideoPlayer.addEventListener('timeupdate', () => {
+    onMedia('timeupdate', () => {
       if (state.playerMode !== 'native') return;
       const now = Date.now();
-      const el = els.nativeVideoPlayer;
+      const el = els.localPlayer;
       if (loopEnd !== null && !el.paused && !el.seeking && el.currentTime >= loopEnd) el.currentTime = loopStart;
       syncSeek();
       if (now - lastPosSave > 4000) {
@@ -4419,9 +4474,9 @@
         updateMediaPositionState();
       }
     });
-    els.nativeVideoPlayer.addEventListener('seeked', updateMediaPositionState);
-    els.nativeVideoPlayer.addEventListener('ratechange', updateMediaPositionState);
-    els.nativeVideoPlayer.addEventListener('error', () => {
+    onMedia('seeked', updateMediaPositionState);
+    onMedia('ratechange', updateMediaPositionState);
+    onMedia('error', () => {
       if (state.playerMode === 'native' && state.activeBlobUrl) showPlayerError('Không thể phát tệp này. Hãy dùng MP3, M4A, AAC, WAV hoặc MP4 trên iPhone.', null);
     });
 
@@ -4716,7 +4771,7 @@
       if (!log?.active || document.hidden) { previous=null; return; }
       try {
         const yt=state.playerMode==='yt';
-        const el=yt?state.ytPlayer:els.nativeVideoPlayer;
+        const el=yt?state.ytPlayer:els.localPlayer;
         const running=yt?el?.getPlayerState?.()===1:state.playerMode==='native' && !el.paused && !el.ended && !el.seeking;
         if (!running) { previous=null; return; }
         const pos=yt?el.getCurrentTime():el.currentTime;
@@ -4733,7 +4788,7 @@
       record(matchMedia('(orientation: landscape)').matches?'wide':'tall');
       record(navigator.standalone || matchMedia('(display-mode: standalone)').matches?'standalone':'browser');
       record(state.playerMode);
-      if (state.playerMode==='native') record(els.nativeVideoPlayer.paused?'pause':'play');
+      if (state.playerMode==='native') record(els.localPlayer.paused?'pause':'play');
       if (state.playerMode==='yt') {
         try {record(({1:'play',2:'pause',3:'buffer'})[state.ytPlayer?.getPlayerState?.()]);} catch {}
       }
@@ -4763,8 +4818,8 @@
       navigator.connection?.addEventListener?.('change',()=>record('change'));
       matchMedia('(orientation: landscape)').addEventListener('change',e=>record(e.matches?'wide':'tall'));
       for (const [event,name] of Object.entries({playing:'play',pause:'pause',waiting:'buffer',ended:'ended',error:'media'})) {
-        els.nativeVideoPlayer.addEventListener(event,()=>{
-          if (state.playerMode==='native' && state.activeBlobUrl) record(name,event==='error'?els.nativeVideoPlayer.error?.code:0);
+        for (const el of [els.nativeAudioPlayer,els.nativeVideoPlayer]) el.addEventListener(event,()=>{
+          if (el===els.localPlayer && state.playerMode==='native' && state.activeBlobUrl) record(name,event==='error'?els.localPlayer.error?.code:0);
         });
       }
     }
