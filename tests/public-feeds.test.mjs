@@ -14,7 +14,7 @@ test('4.1 public app and legacy links work without a code DB', async () => {
   }
   const version=await call('/session');
   assert.equal(version.status,204);
-  assert.equal(version.headers.get('x-thotube-version'),'4.3.0');
+  assert.equal(version.headers.get('x-thotube-version'),'4.4.0');
   assert.match(decodeURIComponent(version.headers.get('x-thotube-notes')), /Nhạc của tôi/);
   assert.equal((await call('/api/feed?action=search&upstream=https://untrusted.example')).status,400);
 });
@@ -236,4 +236,25 @@ test('RSS index stays usable without blocked search or detail endpoints and repo
   assert.equal((await (await read('/api/health')).json()).searches,0);
   assert.equal((await (await read('/api/feed?action=search&q=karaoke')).json()).length,1);
   assert.equal(blocked,0);
+});
+
+test('Only public versioned scripts and CSS may be reused', async () => {
+  const assets = {fetch:()=>new Response('test')};
+  for (const [path,cacheable] of [['/app.js?v=4.4.0',true],['/styles.css?v=4.4.0',true],['/app.js?v=4.3.0',false],['/app.js',false],['/',false],['/session-guard.js',false]]) {
+    const response=await worker.fetch(new Request('https://example.test'+path),{PUBLIC_ACCESS:'true',ASSETS:assets});
+    assert.equal(response.headers.get('cache-control'),cacheable?'private, max-age=86400, immutable':'private, no-store');
+  }
+});
+
+test('Music byte ranges support iPhone probes, seeks and incomplete requests', async () => {
+  const env = {PUBLIC_ACCESS:'true', ASSETS:{fetch:()=>new Response('abcdefghij',{headers:{'Content-Length':'10'}})}};
+  for (const [range,expected,status,cr] of [
+    ['bytes=0-1','ab',206,'bytes 0-1/10'],['bytes=5-','fghij',206,'bytes 5-9/10'],
+    ['bytes=2-5','cdef',206,'bytes 2-5/10'],['bytes=-3','hij',206,'bytes 7-9/10'],
+    ['bytes=10-','',416,'bytes */10'],['bytes=4-3','',416,'bytes */10']]) {
+    const r=await worker.fetch(new Request('https://example.test/music/track1.mp3',{headers:{Range:range}}),env);
+    assert.equal(r.status,status);
+    assert.equal(r.headers.get('Content-Range'),cr);
+    assert.equal(await r.text(),expected);
+  }
 });

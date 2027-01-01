@@ -2,6 +2,9 @@ name = "thotube-activation"
 main = "worker.mjs"
 compatibility_date = "2026-12-12"
 
+[build]
+command = "node prepare.mjs && node music.mjs"
+
 [assets]
 directory = "./.app"
 binding = "ASSETS"

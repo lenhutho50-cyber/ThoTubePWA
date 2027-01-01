@@ -2543,3 +2543,23 @@ html.oled .bottom-nav { background:#090909; }
 @media (orientation: landscape) and (max-height: 600px) and (min-width: 540px) {
   body.has-mini-player:has(.audio-only) { --mini-bottom: calc((100dvh - 54px) / 2); }
 }
+
+.concert-intro {
+  background:linear-gradient(120deg,#571a36,#23172d);
+  color:white;
+  padding:18px;
+  border-radius:18px;
+}
+.concert-intro strong { font-size:20px; }
+.concert-intro p,.concert-note { margin:8px 0 0; font-size:13px; line-height:1.5; }
+.concert-note,.concert-track small { color:var(--muted); }
+.concert-track {
+  display:grid; grid-template-columns:34px 1fr 18px; align-items:center;
+  gap:10px; padding:10px 4px; text-align:left; font:inherit;
+  background:none; color:var(--text); width:100%; cursor:pointer;
+  border:0; border-bottom:1px solid var(--border);
+}
+.concert-num { border-radius:50%; background:var(--surface); text-align:center; line-height:34px; font-size:12px; }
+.concert-track[aria-current=true] .concert-num,.concert-track:active .concert-num { background:#bc173a; color:white; }
+.concert-track small { display:block; font-size:12px; margin-top:4px; }
+.concert-track strong { font-size:15px; }

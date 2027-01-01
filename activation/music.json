@@ -1,0 +1,38 @@
+[
+  {
+    "name": "track1.mp3",
+    "url": "https://upload.wikimedia.org/wikipedia/commons/e/ec/Air_-_Air_Force_Strings_-_United_States_Air_Force_Band.mp3",
+    "bytes": 7539726,
+    "sha256": "139e7a43fc39a5502b58a49b0002f96d37875be3794d2f6938ef59c1f35af1cd"
+  },
+  {
+    "name": "track2.mp3",
+    "url": "https://upload.wikimedia.org/wikipedia/commons/0/0e/Vivaldi_-_Four_Seasons_4_Winter_Air_Force_Strings_-_United_States_Air_Force_Band.mp3",
+    "bytes": 10014785,
+    "sha256": "a9fd69c3843705193300695d4a5259e3047bf8b25297652eaac0bae37d38e30d"
+  },
+  {
+    "name": "track3.mp3",
+    "url": "https://upload.wikimedia.org/wikipedia/commons/2/23/Danse_Bacchanale_-_Concert_Band_-_United_States_Air_Force_Band.mp3",
+    "bytes": 18394414,
+    "sha256": "c612e6e00fee99a1481e4343cecf7de8f8fb255f7ee1548856b75f5ed428d6c4"
+  },
+  {
+    "name": "track4.mp3",
+    "url": "https://upload.wikimedia.org/wikipedia/commons/d/db/First_Suite_in_E-flat_for_Military_Band_-_I._Chaconne_-_Concert_Band_-_United_States_Air_Force_Heritage_of_America_Band.mp3",
+    "bytes": 4657289,
+    "sha256": "f0f2c13bb55cc3b2cc19eb636d06aeb603e834e2f76508bd424acd98c17342e9"
+  },
+  {
+    "name": "track5.mp3",
+    "url": "https://upload.wikimedia.org/wikipedia/commons/a/ac/First_Suite_in_E-flat_for_Military_Band_-_II._Intermezzo_-_Concert_Band_-_United_States_Air_Force_Heritage_of_America_Band.mp3",
+    "bytes": 2757640,
+    "sha256": "1545e259136c27049e140865d8a4b510556c7d5fe96e76bba9aa7f48966abc1f"
+  },
+  {
+    "name": "track6.mp3",
+    "url": "https://upload.wikimedia.org/wikipedia/commons/f/f7/First_Suite_in_E-flat_for_Military_Band_-_III._March_-_Concert_Band_-_United_States_Air_Force_Heritage_of_America_Band.mp3",
+    "bytes": 3223677,
+    "sha256": "9abdd3f92c9fa8551ad6c11c55cda9b9cd645e2c16963db324ae08ad9e4819f2"
+  }
+]
