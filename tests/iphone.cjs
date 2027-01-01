@@ -12,7 +12,7 @@ let offline = false;
 const server = http.createServer(async (req, res) => {
   if (offline) return req.socket.destroy();
   let file = new URL(req.url, 'http://localhost').pathname;
-  if (file === '/session') return res.writeHead(204, { 'X-ThoTube-Version': '4.4.0' }).end();
+  if (file === '/session') return res.writeHead(204, { 'X-ThoTube-Version': '4.4.1' }).end();
   if (file === '/') file = '/index.html';
   if (!/^\/[.\w/-]+$/.test(file) || file.includes('..')) return res.writeHead(404).end();
   try {
@@ -196,13 +196,13 @@ async function run(engine) {
     const announce = detail => p.evaluate(detail => window.dispatchEvent(new CustomEvent('thotube:version', {detail})),detail);
     await announce('4.2.3');
     assert.ok(await p.locator('#updateBanner').isHidden(), 'ignore an older Cloudflare edge');
-    await p.evaluate(() => window.dispatchEvent(new CustomEvent('thotube:version', { detail: '4.4.1' })));
+    await p.evaluate(() => window.dispatchEvent(new CustomEvent('thotube:version', { detail: '4.4.2' })));
     await p.locator('#updateBanner').waitFor();
     await p.evaluate(()=>window.dispatchEvent(new CustomEvent('thotube:notes',{detail:{version:'4.4.10',text:'QA <img src=x>'}})));
     await announce('4.4.10');
     assert.equal(await p.locator('#releaseNotes').innerText(),'QA <img src=x>');
     assert.equal(await p.locator('#releaseNotes img').count(),0);
-    await announce('4.4.1');
+    await announce('4.4.2');
     assert.match(await p.locator('#updateBanner strong').innerText(), /4[.]4[.]10/);
     await p.locator('#applyUpdateBtn').click();
     await p.locator('#watchSection[data-mode=native]').waitFor();

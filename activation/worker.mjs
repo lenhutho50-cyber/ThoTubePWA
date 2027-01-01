@@ -1,3 +1,4 @@
+import { renewSubscriptions, pushed, receiveUpdate } from './websub.mjs';
 import music from './music.json' with { type: 'json' };
 import { startupImages, startupLinks } from './startup-images.mjs';
 import { normalizeActivationCode } from './code-format.mjs';
@@ -281,19 +282,33 @@ async function alternateDetails(origins, id, deadline) {
 async function channelItems(channel) {
   const response = await fetch('https://www.youtube.com/feeds/videos.xml?channel_id=' + channel,
     {redirect:'manual',signal:AbortSignal.timeout(4500)});
-  if (response.status === 429) {
+  if ([429,503].includes(response.status)) {
     const value = response.headers.get('Retry-After')?.trim() || '';
     const retryAt = /^[0-9]+$/.test(value) ? Date.now()+Number(value)*1000 : Date.parse(value);
     await response.body?.cancel().catch(()=>{});
-    throw Object.assign(new Error('RSS rate limited'),{httpStatus:429,retryAt});
+    throw Object.assign(new Error('RSS unavailable'),{httpStatus:response.status,retryAt});
   }
-  const xml = await boundedFeedJson(response, true);
+  return parseFeed(await boundedFeedJson(response,true),channel);
+}
+
+function parseFeed(xml,channel,signed=false) {
   const read = (src, tag) => (src.split('<'+tag+'>')[1]?.split('</'+tag+'>')[0] || '')
     .replace(/&quot;/g,'"').replace(/&apos;/g,"'").replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&amp;/g,'&');
-  return xml.split('<entry>').slice(1,16).map(entry => feedVideoMetadata({
+  return xml.split('<entry>').slice(1,16).filter(entry=>{
+    const from=read(entry,'yt:channelId');
+    return from ? from===channel : !signed;
+  }).map(entry => feedVideoMetadata({
     videoId: read(entry,'yt:videoId'),title:read(entry,'title'),author:read(entry,'name'),
     authorId:channel,published:Date.parse(read(entry,'published'))
   })).filter(Boolean);
+}
+
+async function latestVideos(origin,id) {
+  const data=await boundedFeedJson(await fetch(origin+'/api/v1/channels/'+id+'/latest',
+    {redirect:'manual',signal:AbortSignal.timeout(6500),headers:{Accept:'application/json'}}));
+  const list=Array.isArray(data)?data:data?.videos;
+  if(!Array.isArray(list)) return [];
+  return list.map(feedVideoMetadata).filter(v=>v && v.authorId===id && !v.isLive).slice(0,15);
 }
 
 async function saveState(db, name, data) {
@@ -366,33 +381,74 @@ export async function checkFeeds(env, scheduledTime = null) {
   const queries = ['action=trending', ...(useRss ? [] : topics).map(q=>'action=search&q='+encodeURIComponent(q))];
   const batches = await Promise.all(queries.map(async (params,i) =>
     (await probe(params,i ? 'search'+i : 'home'))?.slice(0,30) || []));
-  // Pace the scheduled refresh. Never retry a rate-limited feed in the same run.
+  // A host-wide outage should cost at most two failed probes, not 14 every tick.
   const feeds = monitored.map(()=>[]);
-  const rssBackoff = {};
-  const previous = priorHealth?.data?.rssBackoff || {};
-  for (let start=0; start<monitored.length; start+=2) {
+  const rssBackoff = {}, previous = priorHealth?.data?.rssBackoff || {};
+  const circuit = priorHealth?.data?.rssCircuit;
+  let rssCircuit = circuit?.until > Date.now() ? circuit : null;
+  const due = [];
+  for (const [i,id] of monitored.entries()) {
+    if (previous[id]?.until > Date.now()) {
+      rssBackoff[id]=previous[id];
+      failures['rss'+i]='cooldown';
+    } else due.push(i);
+  }
+  let probes=0, rejected=0;
+  for (let start=0; !rssCircuit && start<due.length; start+=2) {
     if (start && useRss) await new Promise(resolve=>setTimeout(resolve,250));
-    await Promise.all(monitored.slice(start,start+2).map(async (id,offset)=>{
-      const i = start+offset, key = 'rss'+i;
-      const last = previous[id];
-      if (last?.until > Date.now()) {
-        rssBackoff[id] = last;
-        failures[key] = 'cooldown';
-        return;
-      }
+    await Promise.all(due.slice(start,start+2).map(async i=>{
+      const id=monitored[i], key='rss'+i;
+      probes++;
       try {
-        feeds[i] = await channelItems(id);
-        if (!feeds[i].length) failures[key] = 'no-valid-items';
+        feeds[i]=await channelItems(id);
+        if (!feeds[i].length) failures[key]='no-valid-items';
       } catch(e) {
-        failures[key] = probeError(e);
-        if (failures[key] === 429) {
-          const strikes = Math.min(4,(last?.strikes || 0)+1);
-          const until = Date.now()+INTERVAL*2**strikes;
-          rssBackoff[id] = {strikes,until:Math.max(until,Number.isFinite(e.retryAt) ? e.retryAt : 0)};
+        failures[key]=probeError(e);
+        if ([429,503].includes(failures[key])) {
+          rejected++;
+          const recent = previous[id]?.until > Date.now()-86400000;
+          const strikes=Math.min(4,(recent ? previous[id].strikes : 0)+1);
+          const delay = failures[key]===503 && !useRss ? INTERVAL : INTERVAL*2**strikes;
+          const until=Date.now()+delay;
+          rssBackoff[id]={strikes,until:Math.max(until,Number.isFinite(e.retryAt)?e.retryAt:0)};
         }
       }
     }));
+    if (useRss && rejected>=2 && rejected===probes) {
+      const strikes=Math.min(4,(circuit?.strikes||0)+1);
+      const until=Math.max(Date.now()+INTERVAL*2**strikes,...Object.values(rssBackoff).map(x=>x.until));
+      rssCircuit={strikes,until};
+    }
   }
+  const rssChannels=feeds.filter(a=>a.length).length;
+  const useLatest=useRss && env.CHANNEL_BACKUP==='latest' && origins.length>0;
+  let latestChannels=0;
+  let cursor=(priorHealth?.data?.channelCursor||0)%monitored.length;
+  let latestUntil=priorHealth?.data?.latestUntil||0;
+  if (useLatest && latestUntil<=Date.now()) {
+    // Rotate through missing channels. Keep spare subrequests for D1 and WebSub.
+    let checked=0;
+    for(let step=0; step<monitored.length && checked<5; step++){
+      // Step three is coprime with the 14 channels and mixes news and music.
+      const i=(cursor*3)%monitored.length;
+      cursor=(cursor+1)%monitored.length;
+      if(feeds[i].length) continue;
+      checked++;
+      try {
+        feeds[i]=await latestVideos(origins[0],monitored[i]);
+        if(feeds[i].length) latestChannels++;
+        else failures['latest'+i]='no-valid-items';
+      } catch(e) {
+        failures['latest'+i]=probeError(e);
+        if([403,429,503].includes(e.httpStatus)){
+          latestUntil=Date.now()+2*INTERVAL;
+          break;
+        }
+      }
+    }
+  }
+  const push = env.PUSH_ORIGIN ? await pushed(db).catch(()=>[]) : [];
+  const subscriptions = await renewSubscriptions(env,monitored).catch(()=>({error:true}));
   const id = batches.flat()[0]?.videoId || feeds.flat()[0]?.videoId ||
     usable(priorApi,Date.now())[0]?.videoId || usable(priorRss,Date.now())[0]?.videoId;
   const primaryVideo = !id ? null : useRss
@@ -406,30 +462,35 @@ export async function checkFeeds(env, scheduledTime = null) {
   const api = await refreshPool(db,'api',batches.map((list,i)=>[queries[i],list]),priorApi,now);
   const rss = await refreshPool(db,'rss',feeds.map((list,i)=>[monitored[i],list]),priorRss,now);
   // Count only results from this run, never mask a failed refresh with stale rows.
+  const newPush=push.filter(v=>v.savedAt>(priorHealth?.updated||0));
+  const fresh=feeds.flat().concat(newPush);
   const searches = useRss ? topics.filter((q,i)=>{
-    if (searchCatalog(feeds.flat(),q).length) return true;
+    if (searchCatalog(fresh,q).length) return true;
     failures['search'+(i+1)] = 'no-fresh-matches';
     return false;
   }).length : batches.slice(1).filter(list=>list.length).length;
   const summary = {scheduledTime,checkedAt:now,home:!!batches[0].length,search:searches>0,
-    searchSource:useRss?'rss-index':'online',monitoredChannels:monitored.length,
+    rssChannels,latestChannels,pushItems:push.length,rssRequests:probes,
+    searchSource:useLatest?'channel-index':useRss?'rss-index':'online',monitoredChannels:monitored.length,
     searches,video,primaryVideo,videoSource,channels:feeds.filter(list=>list.length).length,
-    available:new Set([...api,...rss].map(v=>v.videoId)).size};
+    available:new Set([...api,...rss,...push].map(v=>v.videoId)).size};
   const runs = priorHealth?.data?.runs || [];
   if (Number.isFinite(scheduledTime) && !runs.some(run=>run.scheduledTime===scheduledTime)) runs.push(summary);
-  const status = {...summary,failures,rssBackoff,runs:runs.sort((a,b)=>a.scheduledTime-b.scheduledTime).slice(-48)};
+  const status = {...summary,failures,rssBackoff,rssCircuit,latestUntil,channelCursor:cursor,subscriptions,
+    cachedSearches:topics.filter(q=>searchCatalog([...api,...rss,...push],q).length).length,runs:runs.sort((a,b)=>a.scheduledTime-b.scheduledTime).slice(-48)};
   await saveState(db,'health',status);
   return status;
 }
 
 async function healthResponse(db) {
   const row = await readState(db,'health');
-  const {runs=[],rssBackoff={},...data} = row?.data || {};
+  const {runs=[],rssBackoff={},channelCursor,...data} = row?.data || {};
   const retryTimes = Object.values(rssBackoff).map(x=>x.until).filter(t=>t>Date.now());
+  const circuitUntil = data.rssCircuit?.until > Date.now() ? data.rssCircuit.until : null;
   const last = runs.at(-1)?.scheduledTime || null;
   const scheduler = !last ? 'unverified' : Date.now()-last > INTERVAL+10*60000 ? 'late' : 'on-time';
-  return Response.json({version:'4.4.0',checkedAt:row?.updated ?? null,...data,
-    coolingChannels:retryTimes.length,nextRetryAfter:retryTimes.length ? Math.min(...retryTimes) : null,
+  return Response.json({version:'4.4.1',checkedAt:row?.updated ?? null,...data,
+    coolingChannels:circuitUntil ? data.monitoredChannels : retryTimes.length,nextRetryAfter:circuitUntil || (retryTimes.length ? Math.min(...retryTimes) : null),
     scheduler,lastScheduledAt:last,intervalMinutes:30,recordedRuns:runs.length,
     missedIntervals:runs.slice(1).reduce((n,r,i)=>n+Math.max(0,Math.round((r.scheduledTime-runs[i].scheduledTime)/INTERVAL)-1),0),
     recent:runs.slice(-4)}, {headers:{'Cache-Control':'no-store'}});
@@ -439,6 +500,10 @@ async function backup(env, url, query) {
   if (!env.FEEDS || url.searchParams.get('features') === 'live') return null;
   const lists = await Promise.all(['api','rss'].map(key => readState(env.FEEDS,key)));
   const pool = new Map();
+  if(env.PUSH_ORIGIN) {
+    const items=await pushed(env.FEEDS).catch(()=>[]);
+    lists.unshift({data:items,updated:Date.now()});
+  }
   for (const row of lists) {
     for (const {bucket,savedAt,...v} of usable(row,Date.now())) {
       if (!pool.has(v.videoId)) pool.set(v.videoId,v);
@@ -447,7 +512,7 @@ async function backup(env, url, query) {
   const all = [...pool.values()];
   if (!all.length) return null;
   if (query.action === 'video') return pool.get(url.searchParams.get('id')) || null;
-  if (query.action === 'trending') return all.slice(0,70);
+  if (query.action === 'trending') return all.sort((a,b)=>(b.published||0)-(a.published||0)).slice(0,70);
   return searchCatalog(all,url.searchParams.get('q'));
 }
 
@@ -475,7 +540,7 @@ async function handleFeedProxy(url, env, ctx) {
   const indexed = env.SEARCH_SOURCE === 'rss' && (query.action === 'video' ||
     (query.action === 'search' && !url.searchParams.has('features')));
   const origins = indexed ? [] : feedOrigins(env.INVIDIOUS_ORIGINS || DEFAULT_FEED_ORIGIN);
-  const cacheUrl = new URL('/cache/v417' + query.target, url.origin);
+  const cacheUrl = new URL('/cache/v441' + query.target, url.origin);
   cacheUrl.searchParams.set('sources', origins.join(','));
   const cacheKey = new Request(cacheUrl);
   const hit = await cache?.match(cacheKey).catch(() => null);
@@ -497,6 +562,12 @@ async function handleFeedProxy(url, env, ctx) {
       if (payload) { slowUntil.delete(key); break; }
     } catch {}
     if (query.action === 'trending') slowUntil.set(key,Date.now()+30000);
+  }
+  if (env.CHANNEL_BACKUP === 'latest' && query.action==='trending' && !url.searchParams.has('type') && payload?.length) {
+    const pool = await backup(env,url,query).catch(()=>null);
+    const seen = new Set(payload.map(v=>v.videoId));
+    const recent = pool?.filter(v=>v.published*1000>Date.now()-3*86400000 && !seen.has(v.videoId)).slice(0,5);
+    if(recent?.length) payload.splice(2,0,...recent);
   }
   if (indexed) {
     payload = await backup(env,url,query).catch(()=>null);
@@ -604,6 +675,7 @@ export default {
     const url = new URL(request.url);
     try {
       const open = env.PUBLIC_ACCESS === 'true';
+      if (open && url.pathname.startsWith('/updates/')) return await receiveUpdate(request,env,channels.concat(musicChannels),parseFeed);
       if (open && url.pathname === '/activate') return redirect('/');
       if (url.pathname === '/activate' && request.method === 'POST') return await redeem(request, env, url);
       if (!['GET', 'HEAD'].includes(request.method)) return reply('Method not allowed', { status: 405 });
@@ -613,7 +685,7 @@ export default {
       }
       const active = open || await authorized(request, env.DB);
       if (url.pathname === '/session') return reply(null, {
-        status: active ? 204 : 401, headers: { 'X-ThoTube-Version': '4.4.0', 'X-ThoTube-Notes': encodeURIComponent('Mở Nhạc online để nghe nhạc cổ điển miễn phí hoặc Nhạc của tôi để phát tệp. Khởi động lại nhanh hơn. YouTube nhúng không hỗ trợ phát nền.') }
+        status: active ? 204 : 401, headers: { 'X-ThoTube-Version': '4.4.1', 'X-ThoTube-Notes': encodeURIComponent('Tìm kiếm song song với kho dự phòng. Cập nhật video từ nhiều nguồn khi RSS gián đoạn. Nhạc của tôi và Nhạc online vẫn được giữ nguyên.') }
       });
       if (url.pathname === '/activate') return active ? redirect('/') : activationPage();
       if (!active) {
@@ -626,7 +698,7 @@ export default {
       if (url.pathname === '/api/feed') return await handleFeedProxy(url, env, ctx);
       const asset = await env.ASSETS.fetch(request);
       // Only versioned static assets on the public deployment can be reused.
-      if (open && asset.status === 200 && url.search === '?v=4.4.0' &&
+      if (open && asset.status === 200 && url.search === '?v=4.4.1' &&
           ['/app.js','/media-tools.js','/styles.css','/mp3-worker.js'].includes(url.pathname)) {
         const result = new Response(asset.body, asset);
         result.headers.set('Cache-Control', 'private, max-age=86400, immutable');

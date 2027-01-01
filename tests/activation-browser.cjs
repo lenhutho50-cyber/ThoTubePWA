@@ -38,7 +38,7 @@ async function check(engine, worker) {
             .end(JSON.stringify({videoId:url.searchParams.get('id'),title:'Fallback metadata'}));
           return;
         }
-        if (['directqa','reserveqa','emptyqa','deniedqa','coolqa'].includes(url.searchParams.get('q'))) {
+        if (['slowqa','directqa','reserveqa','emptyqa','deniedqa','coolqa'].includes(url.searchParams.get('q'))) {
           res.writeHead(200, {'Content-Type':'application/json','X-ThoTube-Source':'catalog'})
             .end(JSON.stringify([{videoId:'reservetest',title:'Catalog '+url.searchParams.get('q')}]));
           return;
@@ -60,6 +60,10 @@ async function check(engine, worker) {
             json:{videoId,title:'Direct metadata',viewCount:2000}});
         }
         externalSearch.push(u.searchParams.get('q'));
+        if (u.searchParams.get('q') === 'slowqa') {
+          return new Promise(resolve=>setTimeout(resolve,1200)).then(()=>route.fulfill({
+            headers:{'Access-Control-Allow-Origin':'*'},json:[{videoId:'slowvideo01',title:'Slow result'}]})).catch(()=>{});
+        }
         if (u.searchParams.get('q') === 'music') return route.abort();
         if (u.searchParams.get('q') === 'deniedqa') return route.fulfill({
           status:403,headers:{'Access-Control-Allow-Origin':'*'},json:{}});
@@ -85,6 +89,12 @@ async function check(engine, worker) {
     await p.locator('#searchInput').press('Enter');
     await p.waitForFunction(() => !document.querySelector('#feedSection').hasAttribute('aria-busy'));
     assert.ok(calls.some(([kind, status]) => kind === 'search' && status === 200));
+    await p.locator('#searchInput').fill('slowqa');
+    await p.locator('#searchInput').press('Enter');
+    await p.getByText('Catalog slowqa',{exact:true}).first().waitFor();
+    assert.ok(await p.getByText('Slow result',{exact:true}).count()===0);
+    await p.getByText('Slow result',{exact:true}).first().waitFor();
+    assert.equal(await p.locator('.video-card-title').first().textContent(),'Catalog slowqa');
     for (const [q, expected] of [['directqa','Direct result'],['emptyqa','Catalog emptyqa'],['reserveqa','Catalog reserveqa'],['deniedqa','Catalog deniedqa'],['coolqa','Catalog coolqa']]) {
       await p.locator('#searchInput').fill(q);
       await p.locator('#searchInput').press('Enter');

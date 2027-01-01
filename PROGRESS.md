@@ -171,3 +171,9 @@ Cloudflare đã tự chạy lúc 22:30 ngày 29/12/2026 giờ Việt Nam trên 4
 - Worker hỗ trợ yêu cầu một vùng byte, gồm cả yêu cầu đầu tiên 0–1 của Safari. Chromium thử mở cả 6 MP3 và tua tới giây 80 qua Wrangler cục bộ, kiểm tra 206 và lỗi 416. Có thử lại khi mất nguồn. Phát nền tùy thiết bị. Mở YouTube tạm dừng khung nhúng, chuyển kèm thời điểm với video thường. Không phát nền YouTube nhúng.
 - Cache 24 giờ tại trình duyệt cho tài nguyên tĩnh công khai đúng phiên bản. Trang HTML, phiên và tài nguyên riêng vẫn không lưu. Chromium mô phỏng iPhone 16 Pro, máy chủ cục bộ thêm độ trễ 85 ms, trung vị 4 lần mở lại tới thẻ đầu tiên giảm từ 251,5 ms xuống 140,5 ms. Đây không phải số đo iPhone thật.
 - Kiểm tra 13/13 Node, Chromium và WebKit mô phỏng với YouTube giả lập. WebKit Windows không giải mã WAV mẫu. Cần xác minh phát nền, khóa màn hình, Bluetooth trên iPhone thật trước khi cam kết với khách.
+
+## 4.4.1
+
+- RSS gặp 429 và 503. Thêm thời gian nghỉ từng kênh, dừng sớm khi cùng nguồn lỗi, luân phiên đọc metadata từ Invidious latest và nhận thông báo YouTube WebSub có xác thực. Tìm kiếm trong kho D1 chạy song song với nguồn trực tiếp. Hủy kết quả cũ khi đổi truy vấn.
+- Wrangler cục bộ với D1 riêng và không đăng ký WebSub thật. Khi RSS lỗi, lượt đầu thử 2 lần, lượt sau 0. Mỗi lượt lấy được 5 kênh dự phòng. Ba truy vấn mẫu có kết quả trong danh mục sau hai lượt. Thử chữ ký bằng dữ liệu giả lập. Cần xem số lượt xác nhận WebSub và số kênh thực trên production sau khi phát hành.
+- Node 15/15, Chromium và WebKit Windows qua kiểm thử tìm kiếm chậm, mất nguồn, cập nhật, trình phát và giao diện. Chromium qua bài ngoại tuyến. Chưa thử iPhone thật.
