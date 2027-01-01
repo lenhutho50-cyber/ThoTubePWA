@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = '4.4.0';
+  const APP_VERSION = '4.4.1';
   const activatedBuild = !!document.querySelector('script[src="/session-guard.js"]');
   const VIDEO_ID = /^[A-Za-z0-9_-]{11}$/;
   const API_CACHE_MS = 120_000;
@@ -472,7 +472,7 @@
   // An upstream can be reachable from the phone even when its edge route is down.
   let directUntil = 0;
   let searchDeniedUntil = 0;
-  async function apiGet(action, params = {}, signal) {
+  async function apiGet(action, params = {}, signal, preview) {
     const query = new URLSearchParams({ action, ...params });
     const key = state.workerUrl + '|' + query;
     const cached = apiCache.get(key);
@@ -491,11 +491,11 @@
     if (worker) worker.search = query;
     const deadline = Date.now() + 7400;
     const attempted = new Set();
-    async function trySource(url) {
+    async function trySource(url, routeSignal = signal) {
       if (attempted.has(url) || Date.now() >= deadline) throw new Error('Nguồn video không phản hồi');
       attempted.add(url);
       const isPrimary = url === worker?.href || url === sameOriginApi?.href;
-      const items = await fetchJsonWithTimeout(url, Math.min(isPrimary ? 4500 : 2900, deadline - Date.now()), signal);
+      const items = await fetchJsonWithTimeout(url, Math.min(isPrimary ? 4500 : 2900, deadline - Date.now()), routeSignal);
       if (!Array.isArray(items) || (!items.length && action === 'trending') || (items.length && !items.some(item => VIDEO_ID.test(item?.videoId) && item?.title))) throw new Error('Danh sách không hợp lệ');
       return items;
     }
@@ -511,15 +511,36 @@
     const direct = cooling ? [] : state.apiInstances.map(host => new URL(endpoint,host).href);
     const directFirst = directUntil > Date.now() || publicSearch;
     const routes = directFirst ? [...direct,sameOriginApi?.href] : [sameOriginApi?.href,...direct];
+    // For interactive searches start the D1 lookup alongside the public API.
+    // Keep live, custom endpoints and background queries on the sequential path.
+    let parallel;
+    if (preview && publicSearch && direct.length && !params.features) {
+      const controller = new AbortController();
+      const stop = () => controller.abort();
+      signal.addEventListener('abort',stop,{once:true});
+      parallel = {
+        stop,
+        result: trySource(sameOriginApi.href,controller.signal)
+          .then(items => {
+            if (items.catalog && items.length && !signal.aborted && !controller.signal.aborted) preview(items);
+            return items;
+          })
+          .catch(()=>null)
+          .finally(()=>signal.removeEventListener('abort',stop))
+      };
+    }
     let reserve = null, empty = null;
     for (const url of [worker?.href,...routes].filter(Boolean).slice(0,4)) {
       try {
-        const items = await trySource(url);
+        const items = parallel && url === sameOriginApi.href ? await parallel.result : await trySource(url);
+        if (signal?.aborted) throw signal.reason;
+        if (!items) continue;
         if (items.catalog) { diagnostics.record('fallback'); reserve = items; continue; }
         // A reachable but empty direct API can mask a useful fallback.
         if (!items.length) { empty = items; continue; }
         if (direct.includes(url) && sameOriginApi && !publicSearch) directUntil = Date.now() + 300000;
         if (url === sameOriginApi?.href) directUntil = 0;
+        parallel?.stop();
         return save(items);
       } catch (error) {
         if (signal?.aborted) throw error;
@@ -1275,8 +1296,26 @@
     const signal = beginFeed('search:' + q);
     updateNav('search');
     try {
-      const raw = await apiGet('search', { q }, signal);
+      let early;
+      const raw = await apiGet('search', { q }, signal, matches => {
+        const list = dedupeItems(matches.map(normalizeItem));
+        if (!list.length || signal.aborted) return;
+        list.forEach(it=>{it.catalog=true;});
+        finishFeed(signal,list,'Đang tìm thêm kết quả…');
+        early = state.feedItems;
+      });
+      if (signal.aborted) return;
       const items = dedupeItems(raw.map(normalizeItem));
+      if (early && early === state.feedItems) {
+        const seen = new Set(early.map(v=>v.videoId));
+        if (!raw.catalog) early.push(...items.filter(v=>!seen.has(v.videoId)));
+        saveSearchHistory(q,early[0].videoId);
+        retryFeed = !!raw.catalog;
+        els.feedStatus.textContent = raw.catalog ? 'Kết quả từ kho dự phòng. Bạn cũng có thể dán liên kết YouTube.' : '';
+        els.feedStatus.classList.toggle('hidden',!raw.catalog);
+        renderVideoFeed();
+        return;
+      }
       if (raw.catalog) items.forEach(it => { it.catalog = true; });
       if (items.length) saveSearchHistory(q, items[0].videoId);
       if (raw.catalog) return finishFeed(signal, items, items.length

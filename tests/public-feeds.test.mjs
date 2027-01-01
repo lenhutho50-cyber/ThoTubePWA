@@ -14,7 +14,7 @@ test('4.1 public app and legacy links work without a code DB', async () => {
   }
   const version=await call('/session');
   assert.equal(version.status,204);
-  assert.equal(version.headers.get('x-thotube-version'),'4.4.0');
+  assert.equal(version.headers.get('x-thotube-version'),'4.4.1');
   assert.match(decodeURIComponent(version.headers.get('x-thotube-notes')), /Nhạc của tôi/);
   assert.equal((await call('/api/feed?action=search&upstream=https://untrusted.example')).status,400);
 });
@@ -240,7 +240,7 @@ test('RSS index stays usable without blocked search or detail endpoints and repo
 
 test('Only public versioned scripts and CSS may be reused', async () => {
   const assets = {fetch:()=>new Response('test')};
-  for (const [path,cacheable] of [['/app.js?v=4.4.0',true],['/styles.css?v=4.4.0',true],['/app.js?v=4.3.0',false],['/app.js',false],['/',false],['/session-guard.js',false]]) {
+  for (const [path,cacheable] of [['/app.js?v=4.4.1',true],['/styles.css?v=4.4.1',true],['/app.js?v=4.3.0',false],['/app.js',false],['/',false],['/session-guard.js',false]]) {
     const response=await worker.fetch(new Request('https://example.test'+path),{PUBLIC_ACCESS:'true',ASSETS:assets});
     assert.equal(response.headers.get('cache-control'),cacheable?'private, max-age=86400, immutable':'private, no-store');
   }

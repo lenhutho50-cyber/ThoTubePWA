@@ -13,6 +13,8 @@ run_worker_first = true
 [vars]
 PUBLIC_ACCESS = "true"
 SEARCH_SOURCE = "rss"
+CHANNEL_BACKUP = "latest"
+PUSH_ORIGIN = "https://thotube-activation.lenhutho50.workers.dev"
 INVIDIOUS_ORIGINS = "https://yt.chocolatemoo53.com"
 
 [triggers]

@@ -25,8 +25,8 @@ const server = createServer(async (req, res) => {
   try {
     let body = await readFile(join(root, rel));
     // Emulate the next complete release on the same URL for the SW upgrade test.
-    if (version !== '4.4.0' && ['sw.js', 'app.js', 'media-tools.js', 'index.html'].includes(rel)) {
-      body = body.toString('utf8').replaceAll('4.4.0', version);
+    if (version !== '4.4.1' && ['sw.js', 'app.js', 'media-tools.js', 'index.html'].includes(rel)) {
+      body = body.toString('utf8').replaceAll('4.4.1', version);
     }
     res.writeHead(200, { 'Content-Type': mime[extname(rel)], 'Cache-Control': 'no-store', Connection: 'close' }).end(body);
   } catch (_) { res.writeHead(404).end(); }
@@ -162,7 +162,7 @@ async function diagnosticsTest(engine,browser,url) {
   assert.equal((await get()).active,false);
   await p.evaluate(()=>{const now=Date.now();Date.now=()=>now+86400000;window.dispatchEvent(new Event('online'));});
   assert.equal(await get(),null);
-  await p.evaluate(k=>sessionStorage.setItem(k,JSON.stringify({version:'4.4.0',start:Math.floor(performance.timeOrigin),rows:[[0,'SECRET_TOKEN',0]],active:true})),key);
+  await p.evaluate(k=>sessionStorage.setItem(k,JSON.stringify({version:'4.4.1',start:Math.floor(performance.timeOrigin),rows:[[0,'SECRET_TOKEN',0]],active:true})),key);
   await p.reload();
   assert.equal(await get(),null);
   assert.deepEqual(errors,[]);assert.deepEqual(outgoing,[]);
@@ -171,7 +171,7 @@ async function diagnosticsTest(engine,browser,url) {
 }
 
 async function smoke(engine, url) {
-  version = '4.4.0';
+  version = '4.4.1';
   const browser = await engine.launch(engine === chromium && process.env.CHROMIUM_PATH
     ? { executablePath: process.env.CHROMIUM_PATH } : {});
   try {
@@ -637,12 +637,12 @@ async function smoke(engine, url) {
     await swPage.goto(url, {waitUntil:'domcontentloaded'});
     await swPage.waitForFunction(() => !!navigator.serviceWorker.controller, null, { polling: 200 });
     assert.equal(swLoads, 1, 'first service worker install must not reload');
-    version = '4.4.1';
+    version = '4.4.2';
     await swPage.evaluate(async () => (await navigator.serviceWorker.getRegistration()).update());
     await swPage.locator('#updateBanner').waitFor();
     assert.equal(swLoads, 1, 'a pending update must not reload');
     await swPage.locator('#applyUpdateBtn').click();
-    await swPage.waitForFunction(() => !!document.querySelector('script[src*="4.4.1"]'));
+    await swPage.waitForFunction(() => !!document.querySelector('script[src*="4.4.2"]'));
     assert.equal(await swPage.locator('html').getAttribute('data-theme'), 'light');
     assert.equal(await swPage.evaluate(() => JSON.parse(localStorage.getItem('thotube_playlist')).length), 1);
     assert.equal(swLoads, 2, 'only explicit updates reload');

@@ -1,4 +1,4 @@
-# Tho Tube 4.1 · Truy cập công khai
+# Tho Tube 4.4.1 · Truy cập công khai
 
 Bản hiện tại dùng PUBLIC_ACCESS=true. /activate chuyển về trang chủ, /session thông báo phiên bản cho cả ứng dụng đã cài. Worker công khai chỉ có binding FEEDS cho thotube-feed-v41. Trang quản trị và dữ liệu 20 mã được giữ riêng, không tham gia cấp quyền cho 4.1.
 
@@ -13,6 +13,14 @@ lastScheduledAt và checkedAt dùng mili giây Unix. recordedRuns và missedInte
 Mỗi yêu cầu tự kiểm tra dữ liệu nhận được, thử lần lượt các nguồn HTTPS trong INVIDIOUS_ORIGINS rồi tra danh mục dự phòng tối đa bảy ngày. Không lưu truy vấn người dùng vào D1. Kho này chỉ có thông tin video công khai, không bảo đảm đủ kết quả hay phát được video. Không dùng bản ghi cũ cho livestream.
 
 Khi cài mới, tạo bảng feed_state theo feed-schema.sql trong DB riêng. Chạy node activation/prepare.mjs rồi triển khai với activation/wrangler.toml. Giữ nguyên URL. Có thể khôi phục phiên bản Worker trước trong Cloudflare khi gặp lỗi, lưu ý bản 3.4.0 yêu cầu mã cũ.
+
+## Khi RSS bị giới hạn
+
+- Cứ 30 phút kiểm tra kênh. Sau hai yêu cầu đầu cùng trả 429 hoặc 503, dừng cả đợt. Tôn trọng Retry-After, tăng dần thời gian nghỉ và thử lại sau đó. Không gọi RSS từ trình duyệt.
+- Với CHANNEL_BACKUP=latest, mỗi lượt đọc tối đa 5 kênh thiếu qua API latest của Invidious, kiểm tra đúng mã kênh và loại livestream. Invidious công cộng không cam kết thời gian hoạt động. Không trả dữ liệu cũ quá bảy ngày.
+- Với PUSH_ORIGIN, đăng ký thông báo YouTube qua Google WebSub theo nhóm tối đa 3 kênh mỗi lượt. Mỗi kênh có mã xác nhận và khóa riêng trong D1. Không chia sẻ nội dung hàng lease hoặc đường dẫn gọi lại. Chỉ nhận nội dung đã xác thực và đúng kênh. Không cần API key. Kiểm thử cục bộ dùng --var PUSH_ORIGIN: để không gửi đăng ký.
+- Trong /api/health, rssRequests đếm số lần gọi RSS, rssChannels và latestChannels đếm kênh có dữ liệu lần này. subscriptions.requested chỉ là số yêu cầu được nhận, subscriptions.active là số đã xác nhận vào đầu lần chạy. pushItems đếm bản ghi thông báo gần đây. search và searches đo kết quả mới của ba truy vấn mẫu, cachedSearches đo trên kho còn hạn. Các số này không đo toàn bộ truy vấn người dùng.
+- Tài liệu [YouTube Push Notifications](https://developers.google.com/youtube/data/guides/push_notifications), [WebSub](https://www.w3.org/TR/websub/), [Invidious Channels](https://docs.invidious.io/api/channels_endpoint/).
 
 ## Tài liệu lưu trữ cho chế độ kích hoạt trước 4.1
 
