@@ -164,3 +164,10 @@ Cloudflare đã tự chạy lúc 22:30 ngày 29/12/2026 giờ Việt Nam trên 4
 - Mini Player dọc có vùng riêng phía dưới danh sách, chỉ hiện thanh điều khiển với tệp nhạc. Video ngang cân giữa hai lề và dành chỗ cho nút thoát bên cạnh. Ẩn chat của video thường, đưa danh mục đã chọn vào tầm nhìn.
 - Node 11/11, kiểm tra mở công khai và bộ lọc với dữ liệu mô phỏng đạt. Chromium phát WAV im lặng khi giả lập chuyển nền, kiểm tra hàng đợi, EQ, ngoại tuyến, chuyển phiên bản và thu nhỏ. WebKit Windows thiếu AudioContext để chuyển MP3 và không phát được WAV mẫu.
 - Cần iPhone thật để xác minh âm thanh, khóa máy, đổi bài khi khóa, Bluetooth và xoay khi mở từ màn hình chính. Không bổ sung phát nền YouTube. Không cần IPA hoặc gia hạn.
+
+## 4.4.0
+
+- Nhạc online cho sáu bản cổ điển thuộc phạm vi công cộng do các ban nhạc Không quân Hoa Kỳ trình diễn. Nguồn và tác giả ghi ở activation/README.md và app.js. Sau khi gặp 429 khi thử phát trực tiếp từ Wikimedia, chuyển sang tệp tĩnh cùng miền. Wrangler xác minh tệp theo activation/music.json trước khi phát hành. Không chuyển tiếp URL tùy ý.
+- Worker hỗ trợ yêu cầu một vùng byte, gồm cả yêu cầu đầu tiên 0–1 của Safari. Chromium thử mở cả 6 MP3 và tua tới giây 80 qua Wrangler cục bộ, kiểm tra 206 và lỗi 416. Có thử lại khi mất nguồn. Phát nền tùy thiết bị. Mở YouTube tạm dừng khung nhúng, chuyển kèm thời điểm với video thường. Không phát nền YouTube nhúng.
+- Cache 24 giờ tại trình duyệt cho tài nguyên tĩnh công khai đúng phiên bản. Trang HTML, phiên và tài nguyên riêng vẫn không lưu. Chromium mô phỏng iPhone 16 Pro, máy chủ cục bộ thêm độ trễ 85 ms, trung vị 4 lần mở lại tới thẻ đầu tiên giảm từ 251,5 ms xuống 140,5 ms. Đây không phải số đo iPhone thật.
+- Kiểm tra 13/13 Node, Chromium và WebKit mô phỏng với YouTube giả lập. WebKit Windows không giải mã WAV mẫu. Cần xác minh phát nền, khóa màn hình, Bluetooth trên iPhone thật trước khi cam kết với khách.

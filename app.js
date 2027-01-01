@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = '4.3.0';
+  const APP_VERSION = '4.4.0';
   const activatedBuild = !!document.querySelector('script[src="/session-guard.js"]');
   const VIDEO_ID = /^[A-Za-z0-9_-]{11}$/;
   const API_CACHE_MS = 120_000;
@@ -62,7 +62,7 @@
     feedItems: [],
     visibleCount: 12,
     savedScrollY: 0,
-    activeBlobUrl: null,
+    activeMediaUrl: null,
     waitingWorker: null,
     applyingUpdate: false
   };
@@ -2153,7 +2153,29 @@
     } catch (_) { previousAudioType = undefined; }
   }
 
+  let streamTimer = 0, mediaGeneration = 0;
+  function streamFailure() {
+    clearTimeout(streamTimer);
+    const el = els.localPlayer;
+    if (!concerts.includes(state.activeNativeFile)) return;
+    el.pause();
+    setMusicSession(false);
+    showPlayerError('Không tải được bản nhạc. Kiểm tra mạng, thử lại hoặc chọn bài khác.', null);
+    els.retryPlayerBtn.classList.remove('hidden');
+    if (state.isMinimized) showToast('Nhạc online bị gián đoạn. Mở trình phát để thử lại.');
+  }
+  function waitForStream() {
+    if (!concerts.includes(state.activeNativeFile)) return;
+    clearTimeout(streamTimer);
+    const generation = mediaGeneration;
+    streamTimer = setTimeout(() => {
+      if (generation === mediaGeneration && els.localPlayer.readyState < 3) streamFailure();
+    }, 12000);
+  }
+
   function stopNativeVideo() {
+    mediaGeneration++;
+    clearTimeout(streamTimer);
     resetLoop();
     $('audioDeck').classList.add('hidden');
     els.localPlayer.controls = true;
@@ -2171,9 +2193,9 @@
     setMusicSession(false);
     state.audioOnly = false;
     els.watchSection.classList.remove('audio-only');
-    if (state.activeBlobUrl) {
-      try { URL.revokeObjectURL(state.activeBlobUrl); } catch (_) {}
-      state.activeBlobUrl = null;
+    if (state.activeMediaUrl) {
+      try { if (state.activeMediaUrl.startsWith('blob:')) URL.revokeObjectURL(state.activeMediaUrl); } catch (_) {}
+      state.activeMediaUrl = null;
     }
   }
 
@@ -2191,7 +2213,10 @@
       comments.classList.toggle('hidden',!online || !!item.isLive);
       comments.onclick = () => openCommunity(item);
     }
-    els.watchSubline.textContent = online ? 'YouTube · ' + (item.author || 'Video') : 'Tệp cá nhân · Không chèn quảng cáo';
+    const streaming = concerts.includes(state.activeNativeFile);
+    els.watchDownloadBtn.classList.toggle('hidden', streaming);
+    els.miniDownloadBtn.classList.toggle('hidden', streaming);
+    els.watchSubline.textContent = streaming ? item.author + ' · Wikimedia Commons' : online ? 'YouTube · ' + (item.author || 'Video') : 'Tệp cá nhân · Không chèn quảng cáo';
     if (online) $('watchOfficial').href = 'https://www.youtube.com/watch?v=' + item.videoId;
     syncLocalQueue();
     els.miniPlayerTitle.textContent = item.title;
@@ -2226,6 +2251,50 @@
 
   // Local practice never changes the YouTube queue or loads a remote player.
   let loopStart = null, loopEnd = null;
+  // Source credits and pinned file hashes are in activation/music.json.
+  const concerts = [
+    ["Air", "J. S. Bach", "/music/track1.mp3"],
+    ["Bốn mùa · Mùa đông", "Antonio Vivaldi", "/music/track2.mp3"],
+    ["Danse Bacchanale", "Camille Saint-Saëns", "/music/track3.mp3"],
+    ["Suite số 1 · Chaconne", "Gustav Holst", "/music/track4.mp3"],
+    ["Suite số 1 · Intermezzo", "Gustav Holst", "/music/track5.mp3"],
+    ["Suite số 1 · March", "Gustav Holst", "/music/track6.mp3"]
+  ].map(([title, author, stream], i) => Object.freeze({
+    title, author, stream, fileName: 'commons-' + stream.split('/').pop(),
+    ensemble: i < 2 ? 'Air Force Strings' : i === 2 ? 'US Air Force Band' : 'Heritage of America Band'
+  }));
+
+  function openConcerts() {
+    openSubModal('Nhạc online', `
+      <div class="concert-intro"><strong>Giai điệu cổ điển</strong>
+        <p>6 bản miễn phí từ Wikimedia Commons. Chọn bài để nghe qua Wi-Fi hoặc 4G/5G.</p></div>
+      <div id="concertList"></div>
+      <p class="concert-note">Phát khi khóa màn hình tùy iOS. Không áp dụng cho YouTube.</p>`, () => {
+      concerts.forEach((song, i) => {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'concert-track';
+        button.setAttribute('aria-current', String(song === state.activeNativeFile));
+        button.innerHTML = '<span class="concert-num"></span><span><strong></strong><small></small></span><span aria-hidden="true">▶</span>';
+        button.firstElementChild.textContent = String(i+1).padStart(2, '0');
+        button.querySelector('strong').textContent = song.title;
+        button.querySelector('small').textContent = song.author + ' · ' + song.ensemble;
+        button.onclick = () => {
+          closeSubModal();
+          if (state.activeNativeFile === song && !els.localPlayer.error) {
+            if (state.isMinimized) restorePlayer();
+            if (els.localPlayer.paused) playNative();
+            return;
+          }
+          state.localQueue = concerts.slice();
+          state.localQueueIndex = i;
+          playLocalFile(song);
+        };
+        $('concertList').append(button);
+      });
+    });
+  }
+
   let sessionFiles = [];
   const entryName = file => file?.title || file?.name?.replace(/\.[^.]+$/, '') || 'Tệp cá nhân';
   const localTime = value => fmtMediaDur(Math.floor(value)) || '0:00';
@@ -2266,7 +2335,7 @@
   function syncLocalQueue() {
     if (state.playerMode !== 'native') return;
     const size = state.localQueue.length, index = state.localQueueIndex;
-    $('deckIndex').textContent = 'NHẠC CỦA TÔI  ·  ' + (index+1) + ' / ' + size;
+    $('deckIndex').textContent = (concerts.includes(state.activeNativeFile) ? 'NHẠC ONLINE  ·  ' : 'NHẠC CỦA TÔI  ·  ') + (index+1) + ' / ' + size;
     $('deckTitle').textContent = state.currentVideo.title;
     $('deckPrev').disabled = $('deckNext').disabled = size < 2;
     const next = state.localQueue[index+1] || (state.localRepeat === 'all' && state.localQueue[0]);
@@ -2300,7 +2369,7 @@
       els.localPlayer.currentTime = pos;
       syncSeek();
     };
-    $('localListBtn').onclick = openOfflineLibraryModal;
+    $('localListBtn').onclick = () => concerts.includes(state.activeNativeFile) ? openConcerts() : openOfflineLibraryModal();
     $('practiceLoop').onclick = markLoop;
     for (const button of $('localTools').querySelectorAll('[data-tool]')) {
       button.onclick = () => handleFunctionAction(button.dataset.tool);
@@ -2331,7 +2400,8 @@
     if (request !== localRequest) return;
     if (!entry) return;
     const blob = entry instanceof Blob ? entry : entry.blob;
-    if (!(blob instanceof Blob) || blob.size <= 0) {
+    const streaming = concerts.includes(entry);
+    if (!streaming && (!(blob instanceof Blob) || blob.size <= 0)) {
       showToast('Tệp không có dữ liệu hoặc đã bị hệ thống giải phóng. Hãy chọn lại từ Tệp.');
       return;
     }
@@ -2340,20 +2410,20 @@
     const author = entry.author || 'Tệp trên iPhone';
     const pseudoFile = entry instanceof File ? entry : {
       name: entry.fileName || (title + '.' + (entry.format || 'mp3')),
-      size: blob.size,
+      size: blob?.size || 0,
       lastModified: entry.createdAt || 0
     };
     saveCurrentPosition();
     stopYouTube();
     stopNativeVideo();
     if (state.dualOpen) els.closeDualPaneBtn.click();
-    const url = URL.createObjectURL(blob);
-    state.activeBlobUrl = url;
-    state.activeNativeBlob = blob;
+    const url = streaming ? entry.stream : URL.createObjectURL(blob);
+    state.activeMediaUrl = url;
+    state.activeNativeBlob = streaming ? null : blob;
     state.activeNativeFile = entry;
     const resumeSec = getLocalPosition(pseudoFile);
     const staySmall = keepMini && state.isMinimized;
-    state.audioOnly = blob.type.startsWith('audio/') ||
+    state.audioOnly = streaming || blob.type.startsWith('audio/') ||
       (!blob.type.startsWith('video/') && /\.(mp3|m4a|aac|wav|flac|ogg|opus)$/i.test(pseudoFile.name));
     els.watchSection.classList.toggle('audio-only', state.audioOnly);
     setMediaMode('native');
@@ -2371,10 +2441,14 @@
     els.miniPlayerThumb.src = entry.thumbnail || './icons/icon-192.png?v=2';
     closeLiveChat();
     clearPlayerOverlays();
+    if (streaming) {
+      $('audioDeck').classList.remove('hidden');
+      setBuffering(true);
+    }
     els.localPlayer.src = url;
     if (resumeSec > 0) {
       els.localPlayer.onloadedmetadata = () => {
-        if (state.activeBlobUrl === url && state.playerMode === 'native' && Number.isFinite(els.localPlayer.duration) && resumeSec < els.localPlayer.duration - 3) {
+        if (state.activeMediaUrl === url && state.playerMode === 'native' && Number.isFinite(els.localPlayer.duration) && resumeSec < els.localPlayer.duration - 3) {
           try { els.localPlayer.currentTime = resumeSec; } catch (_) {}
         }
       };
@@ -2397,7 +2471,7 @@
   function recoverAudio() {
     const ctx = audioGraph.ctx;
     const el = els.localPlayer;
-    const url = state.activeBlobUrl;
+    const url = state.activeMediaUrl;
     if (audioGraph.wiredEl !== el || !ctx || ctx.state === 'running' || el.paused || !url || state.playerMode !== 'native') {
       cancelAudioRecovery();
       return;
@@ -2406,7 +2480,7 @@
     // A pending resume can outlive an interruption. Never restart a paused element.
     recoveryTimer = setTimeout(() => {
       recoveryTimer = 0;
-      if (state.activeBlobUrl !== url || el.paused || ctx.state === 'running') return;
+      if (state.activeMediaUrl !== url || el.paused || ctx.state === 'running') return;
       el.pause();
       saveLocalPosition();
       updateMediaPositionState();
@@ -2416,13 +2490,24 @@
   }
 
   function playNative() {
-    const url = state.activeBlobUrl;
+    const url = state.activeMediaUrl;
     if (!url || state.playerMode !== 'native') return;
+    if (concerts.includes(state.activeNativeFile)) {
+      if (!els.playerErrorOverlay.classList.contains('hidden'))
+        return playLocalFile(state.activeNativeFile, state.isMinimized);
+      waitForStream();
+    }
     if (state.audioOnly) setMusicSession(true);
+    const generation = mediaGeneration;
     const playback = els.localPlayer.play();
     recoverAudio();
     return playback.catch(() => {
-      if (state.activeBlobUrl === url && els.localPlayer.paused) {
+      if (generation === mediaGeneration && state.activeMediaUrl === url && els.localPlayer.paused) {
+        if (concerts.includes(state.activeNativeFile)) {
+          clearTimeout(streamTimer);
+          setBuffering(false);
+          if (els.localPlayer.error) streamFailure();
+        }
         setMusicSession(false);
         syncMiniPlayback(false);
         updateMediaPositionState();
@@ -2646,7 +2731,8 @@
         artwork: [{ src: './icons/icon-512.png?v=2', sizes: '512x512', type: 'image/png' }]
       });
     } catch (_) {}
-    const url = state.activeBlobUrl;
+    const url = state.activeMediaUrl;
+    const generation = mediaGeneration;
     const el = els.localPlayer;
     const actions = {
       play: playNative,
@@ -2667,7 +2753,7 @@
     for (const [action, handler] of Object.entries(actions)) {
       try {
         navigator.mediaSession.setActionHandler(action, handler && (details => {
-          if (state.playerMode === 'native' && url && state.activeBlobUrl === url) return handler(details);
+          if (state.playerMode === 'native' && generation === mediaGeneration && url && state.activeMediaUrl === url) return handler(details);
         }));
       } catch (_) {}
     }
@@ -4215,6 +4301,7 @@
     document.querySelectorAll('.chip').forEach((chip) => {
       chip.onclick = () => {
         closeSearchMode();
+        if (chip.id === 'musicShortcut') return openConcerts();
         if (chip.id === 'libraryShortcut') return openOfflineLibraryModal();
         loadFeed(chip.dataset.cat);
       };
@@ -4233,7 +4320,19 @@
       });
     }, { passive: true });
 
+    $('watchOfficial').onclick = event => {
+      if (!event.isTrusted || state.playerMode !== 'yt' || !state.currentVideo?.videoId) return;
+      const url = new URL('https://www.youtube.com/watch');
+      url.searchParams.set('v',state.currentVideo.videoId);
+      try {
+        const sec = Math.floor(state.ytPlayer?.getCurrentTime?.());
+        if (!state.currentVideo.isLive && Number.isFinite(sec) && sec > 0) url.searchParams.set('t',sec+'s');
+        state.ytPlayer?.pauseVideo?.();
+      } catch (_) {}
+      event.currentTarget.href = url.href;
+    };
     els.retryPlayerBtn.onclick = () => {
+      if (concerts.includes(state.activeNativeFile)) return playLocalFile(state.activeNativeFile);
       if (state.currentVideo?.videoId) {
         mountYtPlayer(state.currentVideo.videoId, true, true);
       }
@@ -4420,7 +4519,7 @@
     function onMedia(event, handler) {
       for (const el of [els.nativeVideoPlayer, els.nativeAudioPlayer]) {
         el.addEventListener(event, () => {
-          if (el === els.localPlayer && state.activeBlobUrl && state.playerMode === 'native') handler();
+          if (el === els.localPlayer && state.activeMediaUrl && state.playerMode === 'native') handler();
         });
       }
     }
@@ -4440,11 +4539,12 @@
       }
       updateMediaPositionState();
     });
-    onMedia('waiting', () => { if (state.playerMode === 'native') setBuffering(true); });
+    onMedia('waiting', () => { setBuffering(true); waitForStream(); });
     for (const event of ['playing', 'pause', 'ended']) {
       onMedia(event, () => {
         if (state.playerMode !== 'native') return;
         setBuffering(false);
+        clearTimeout(streamTimer);
         const playing = event === 'playing';
         if (playing) recoverAudio();
         else if (els.localPlayer.paused) cancelAudioRecovery();
@@ -4477,7 +4577,8 @@
     onMedia('seeked', updateMediaPositionState);
     onMedia('ratechange', updateMediaPositionState);
     onMedia('error', () => {
-      if (state.playerMode === 'native' && state.activeBlobUrl) showPlayerError('Không thể phát tệp này. Hãy dùng MP3, M4A, AAC, WAV hoặc MP4 trên iPhone.', null);
+      if (concerts.includes(state.activeNativeFile)) return streamFailure();
+      if (state.playerMode === 'native' && state.activeMediaUrl) showPlayerError('Không thể phát tệp này. Hãy dùng MP3, M4A, AAC, WAV hoặc MP4 trên iPhone.', null);
     });
 
     els.watchLiveChatBtn.onclick = () => {
@@ -4819,7 +4920,7 @@
       matchMedia('(orientation: landscape)').addEventListener('change',e=>record(e.matches?'wide':'tall'));
       for (const [event,name] of Object.entries({playing:'play',pause:'pause',waiting:'buffer',ended:'ended',error:'media'})) {
         for (const el of [els.nativeAudioPlayer,els.nativeVideoPlayer]) el.addEventListener(event,()=>{
-          if (el===els.localPlayer && state.playerMode==='native' && state.activeBlobUrl) record(name,event==='error'?els.localPlayer.error?.code:0);
+          if (el===els.localPlayer && state.playerMode==='native' && state.activeMediaUrl) record(name,event==='error'?els.localPlayer.error?.code:0);
         });
       }
     }

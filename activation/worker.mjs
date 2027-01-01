@@ -1,3 +1,4 @@
+import music from './music.json' with { type: 'json' };
 import { startupImages, startupLinks } from './startup-images.mjs';
 import { normalizeActivationCode } from './code-format.mjs';
 import { reply, redirect, hex, hash, readForm, rateLimited, cookieValue, sameOrigin } from './http.mjs';
@@ -427,7 +428,7 @@ async function healthResponse(db) {
   const retryTimes = Object.values(rssBackoff).map(x=>x.until).filter(t=>t>Date.now());
   const last = runs.at(-1)?.scheduledTime || null;
   const scheduler = !last ? 'unverified' : Date.now()-last > INTERVAL+10*60000 ? 'late' : 'on-time';
-  return Response.json({version:'4.3.0',checkedAt:row?.updated ?? null,...data,
+  return Response.json({version:'4.4.0',checkedAt:row?.updated ?? null,...data,
     coolingChannels:retryTimes.length,nextRetryAfter:retryTimes.length ? Math.min(...retryTimes) : null,
     scheduler,lastScheduledAt:last,intervalMinutes:30,recordedRuns:runs.length,
     missedIntervals:runs.slice(1).reduce((n,r,i)=>n+Math.max(0,Math.round((r.scheduledTime-runs[i].scheduledTime)/INTERVAL)-1),0),
@@ -540,6 +541,61 @@ async function handleFeedProxy(url, env, ctx) {
   return result;
 }
 
+// Static Assets may return a full 200 response even for Safari's initial bytes=0-1 probe.
+async function musicResponse(request, assets) {
+  const url = new URL(request.url);
+  url.search = '';
+  const file = await assets.fetch(new Request(url, {method:request.method}));
+  if (file.status !== 200) return file;
+  const headers = new Headers(file.headers);
+  headers.set('Content-Type','audio/mpeg');
+  headers.set('Accept-Ranges','bytes');
+  headers.set('Cache-Control','public, max-age=86400');
+  // The assets binding can omit Content-Length even for an uncompressed MP3.
+  const size = Number(headers.get('Content-Length')) || music.find(item=>url.pathname==='/music/'+item.name)?.bytes;
+  if (size) headers.set('Content-Length',String(size));
+  const range = request.headers.get('Range');
+  if (request.method === 'HEAD' || !range || !size) return new Response(file.body,{headers});
+  const match = /^bytes=(\d*)-(\d*)$/i.exec(range);
+  const start = !match ? size : match[1] ? Number(match[1]) : Math.max(0,size-Number(match[2]));
+  const end = !match || !match[1] || !match[2] ? size-1 : Math.min(size-1,Number(match[2]));
+  if (start > end || start >= size) {
+    await file.body.cancel();
+    return new Response(null,{status:416,headers:{'Content-Range':'bytes */'+size}});
+  }
+  const length = end-start+1;
+  headers.set('Content-Range','bytes '+start+'-'+end+'/'+size);
+  headers.set('Content-Length',String(length));
+  if (length === size) return new Response(file.body,{status:206,headers});
+  // Stream only the selected bytes without buffering an entire recording per listener.
+  const reader = file.body.getReader();
+  let offset = 0;
+  const slice = new ReadableStream({
+    async pull(controller) {
+      while (offset <= end) {
+        const {value,done} = await reader.read();
+        if (done) throw new Error('Incomplete recording');
+        const from = Math.max(0,start-offset);
+        const to = Math.min(value.length,end+1-offset);
+        offset += value.length;
+        if (to > from) {
+          controller.enqueue(value.subarray(from,to));
+          if (offset > end) { controller.close(); await reader.cancel(); }
+          return;
+        }
+      }
+    },
+    cancel(reason) { return reader.cancel(reason); }
+  });
+  // Workers sets Content-Length itself for fixed-length streams.
+  if (typeof FixedLengthStream !== 'undefined') {
+    const fixed = new FixedLengthStream(length);
+    slice.pipeTo(fixed.writable).catch(()=>{});
+    return new Response(fixed.readable,{status:206,headers});
+  }
+  return new Response(slice,{status:206,headers});
+}
+
 export default {
   async scheduled(event, env) {
     await checkFeeds(env,event.scheduledTime);
@@ -557,7 +613,7 @@ export default {
       }
       const active = open || await authorized(request, env.DB);
       if (url.pathname === '/session') return reply(null, {
-        status: active ? 204 : 401, headers: { 'X-ThoTube-Version': '4.3.0', 'X-ThoTube-Notes': encodeURIComponent('Nhạc của tôi có trình phát âm thanh riêng. Cải thiện toàn màn hình, thu nhỏ và điều khiển nhạc. YouTube nhúng không hỗ trợ phát nền.') }
+        status: active ? 204 : 401, headers: { 'X-ThoTube-Version': '4.4.0', 'X-ThoTube-Notes': encodeURIComponent('Mở Nhạc online để nghe nhạc cổ điển miễn phí hoặc Nhạc của tôi để phát tệp. Khởi động lại nhanh hơn. YouTube nhúng không hỗ trợ phát nền.') }
       });
       if (url.pathname === '/activate') return active ? redirect('/') : activationPage();
       if (!active) {
@@ -566,8 +622,18 @@ export default {
         }
         return reply('Activation required', { status: 401 });
       }
+      if (open && /^\/music\/track[1-6]\.mp3$/.test(url.pathname)) return await musicResponse(request,env.ASSETS);
       if (url.pathname === '/api/feed') return await handleFeedProxy(url, env, ctx);
-      return privateAsset(await env.ASSETS.fetch(request));
+      const asset = await env.ASSETS.fetch(request);
+      // Only versioned static assets on the public deployment can be reused.
+      if (open && asset.status === 200 && url.search === '?v=4.4.0' &&
+          ['/app.js','/media-tools.js','/styles.css','/mp3-worker.js'].includes(url.pathname)) {
+        const result = new Response(asset.body, asset);
+        result.headers.set('Cache-Control', 'private, max-age=86400, immutable');
+        result.headers.set('X-Content-Type-Options','nosniff');
+        return result;
+      }
+      return privateAsset(asset);
     } catch (_) {
       return reply('Tạm thời không khả dụng', {status:503});
     }

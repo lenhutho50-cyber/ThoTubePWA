@@ -25,8 +25,8 @@ const server = createServer(async (req, res) => {
   try {
     let body = await readFile(join(root, rel));
     // Emulate the next complete release on the same URL for the SW upgrade test.
-    if (version !== '4.3.0' && ['sw.js', 'app.js', 'media-tools.js', 'index.html'].includes(rel)) {
-      body = body.toString('utf8').replaceAll('4.3.0', version);
+    if (version !== '4.4.0' && ['sw.js', 'app.js', 'media-tools.js', 'index.html'].includes(rel)) {
+      body = body.toString('utf8').replaceAll('4.4.0', version);
     }
     res.writeHead(200, { 'Content-Type': mime[extname(rel)], 'Cache-Control': 'no-store', Connection: 'close' }).end(body);
   } catch (_) { res.writeHead(404).end(); }
@@ -162,7 +162,7 @@ async function diagnosticsTest(engine,browser,url) {
   assert.equal((await get()).active,false);
   await p.evaluate(()=>{const now=Date.now();Date.now=()=>now+86400000;window.dispatchEvent(new Event('online'));});
   assert.equal(await get(),null);
-  await p.evaluate(k=>sessionStorage.setItem(k,JSON.stringify({version:'4.3.0',start:Math.floor(performance.timeOrigin),rows:[[0,'SECRET_TOKEN',0]],active:true})),key);
+  await p.evaluate(k=>sessionStorage.setItem(k,JSON.stringify({version:'4.4.0',start:Math.floor(performance.timeOrigin),rows:[[0,'SECRET_TOKEN',0]],active:true})),key);
   await p.reload();
   assert.equal(await get(),null);
   assert.deepEqual(errors,[]);assert.deepEqual(outgoing,[]);
@@ -171,7 +171,7 @@ async function diagnosticsTest(engine,browser,url) {
 }
 
 async function smoke(engine, url) {
-  version = '4.3.0';
+  version = '4.4.0';
   const browser = await engine.launch(engine === chromium && process.env.CHROMIUM_PATH
     ? { executablePath: process.env.CHROMIUM_PATH } : {});
   try {
@@ -304,7 +304,10 @@ async function smoke(engine, url) {
     await page.evaluate(()=>window.mockYT.instance.change(3));
     await page.waitForFunction(()=>window.mockYT.instance.state===1,null,{timeout:4600});
     assert.equal(await page.evaluate(()=>window.mockYT.loads.length),1);
-    await page.evaluate(()=>window.mockYT.instance.pauseVideo());
+    await page.evaluate(()=>document.querySelector('#watchOfficial').addEventListener('click',e=>e.preventDefault(),{once:true}));
+    await page.locator('#watchOfficial').click();
+    assert.equal(new URL(await page.locator('#watchOfficial').getAttribute('href')).searchParams.get('t'),'41s');
+    assert.equal(await page.evaluate(()=>window.mockYT.instance.state),2);
     await ctx.setOffline(true);
     await ctx.setOffline(false);
     await delay(2700);
@@ -494,11 +497,32 @@ async function smoke(engine, url) {
         };
       }
     });
+    let failStream = true;
+    await page.route('**/music/*.mp3', r=>failStream
+      ? r.fulfill({status:503,headers:{'Access-Control-Allow-Origin':'*'}})
+      : r.fulfill({body:wave,contentType:'audio/wav',headers:{'Access-Control-Allow-Origin':'*'}}));
+    await page.locator('#musicShortcut').click();
+    assert.equal(await page.locator('.concert-track').count(),6);
+    await page.locator('.concert-track').first().click();
+    await page.locator('#retryPlayerBtn').waitFor({timeout:16000});
+    assert.ok(await page.locator('#watchDownloadBtn').isHidden());
+    failStream=false;
+    await page.locator('#retryPlayerBtn').click();
+    if (engine === chromium) {
+      await page.waitForFunction(()=>document.querySelector('audio').currentTime>0);
+      await page.locator('#deckNext').click();
+      await page.waitForFunction(()=>document.querySelector('audio').currentSrc.includes('track2.mp3') && document.querySelector('audio').currentTime>0);
+      assert.equal(await page.locator('#deckTitle').textContent(),'Bốn mùa · Mùa đông');
+      await page.locator('#localListBtn').click();
+      assert.equal(await page.locator('.concert-track[aria-current=true]').count(),1);
+      await page.locator('#closeSubModalBtn').click();
+    }
     await page.locator('#localAudioInput').setInputFiles(['local.wav', 'second.wav'].map(name =>
       ({ name, mimeType:'audio/wav', buffer:wave })));
     await page.locator('#watchSection[data-mode=native]').waitFor();
     const media = page.locator('#nativeAudioPlayer');
     if (engine === chromium) assert.equal(await page.evaluate(()=>navigator.audioSession.type),'playback');
+    assert.ok(await media.evaluate(el=>el.src.startsWith('blob:') && !el.hasAttribute('crossorigin')));
     assert.ok(await page.locator('#nativeVideoPlayer').evaluate(el=>el.paused && !el.hasAttribute('src')));
     assert.ok(await page.evaluate(() => remote.handlers.has('nexttrack') && remote.handlers.has('seekto')),
       'An unsupported seek action must not disable headset track controls');
@@ -613,12 +637,12 @@ async function smoke(engine, url) {
     await swPage.goto(url, {waitUntil:'domcontentloaded'});
     await swPage.waitForFunction(() => !!navigator.serviceWorker.controller, null, { polling: 200 });
     assert.equal(swLoads, 1, 'first service worker install must not reload');
-    version = '4.3.1';
+    version = '4.4.1';
     await swPage.evaluate(async () => (await navigator.serviceWorker.getRegistration()).update());
     await swPage.locator('#updateBanner').waitFor();
     assert.equal(swLoads, 1, 'a pending update must not reload');
     await swPage.locator('#applyUpdateBtn').click();
-    await swPage.waitForFunction(() => !!document.querySelector('script[src*="4.3.1"]'));
+    await swPage.waitForFunction(() => !!document.querySelector('script[src*="4.4.1"]'));
     assert.equal(await swPage.locator('html').getAttribute('data-theme'), 'light');
     assert.equal(await swPage.evaluate(() => JSON.parse(localStorage.getItem('thotube_playlist')).length), 1);
     assert.equal(swLoads, 2, 'only explicit updates reload');

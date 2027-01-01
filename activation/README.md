@@ -80,3 +80,14 @@ Bản dựng kích hoạt dùng mạng để lấy giao diện và xác minh phi
 Giữ nguyên tên miền và đường dẫn khi phát hành. Mở lại từ biểu tượng với kết nối mạng để lấy bản mới. Từ v3.4, thay đổi phiên bản trong phản hồi /session sẽ hiện thông báo cập nhật trong phiên đang chạy. Không xóa biểu tượng hay dữ liệu trang web để cập nhật.
 
 Trước mỗi lần phát hành, kiểm tra Safari và ứng dụng cài trên iPhone thật, gồm xoay ngang, phát nền, chuyển Wi-Fi sang mạng di động, mở lại ngoại tuyến và đổi bài trong thư viện cũ.
+
+## Nhạc online 4.4.0
+
+Các bản thu của Không quân Hoa Kỳ được Wikimedia Commons ghi nhận thuộc phạm vi công cộng. Khi chạy Wrangler trong thư mục activation, bước dựng kiểm tra SHA-256 và kích thước ở music.json. Lần đầu cần tải khoảng 47 MB vào .app/music. Tệp đã xác minh được dùng lại. Không ghi tệp nhạc vào Git. Các bản thu được phục vụ theo yêu cầu, không tải trước khi mở ứng dụng.
+
+- [track1.mp3](https://commons.wikimedia.org/wiki/File:Air_-_Air_Force_Strings_-_United_States_Air_Force_Band.mp3)
+- [track2.mp3](https://commons.wikimedia.org/wiki/File:Vivaldi_-_Four_Seasons_4_Winter_Air_Force_Strings_-_United_States_Air_Force_Band.mp3)
+- [track3.mp3](https://commons.wikimedia.org/wiki/File:Danse_Bacchanale_-_Concert_Band_-_United_States_Air_Force_Band.mp3)
+- [track4.mp3](https://commons.wikimedia.org/wiki/File:First_Suite_in_E-flat_for_Military_Band_-_I._Chaconne_-_Concert_Band_-_United_States_Air_Force_Heritage_of_America_Band.mp3)
+- [track5.mp3](https://commons.wikimedia.org/wiki/File:First_Suite_in_E-flat_for_Military_Band_-_II._Intermezzo_-_Concert_Band_-_United_States_Air_Force_Heritage_of_America_Band.mp3)
+- [track6.mp3](https://commons.wikimedia.org/wiki/File:First_Suite_in_E-flat_for_Military_Band_-_III._March_-_Concert_Band_-_United_States_Air_Force_Heritage_of_America_Band.mp3)
